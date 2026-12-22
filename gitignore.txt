@@ -1,0 +1,24 @@
+# ===== Python =====
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.venv/
+venv/
+env/
+
+# ===== 実行時データ（実データ・個人情報を含むためコミットしない） =====
+Data_Storage/
+
+# ===== 一時ファイル・ログ =====
+*.log
+~$*.xlsx
+*.tmp
+
+# ===== エディタ / OS =====
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+#（注：内容由AI生成）

@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>確認 | 生产设备状态管理平台</title>
+    <style>
+        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
+        body { max-width: 700px; margin: 40px auto; padding: 20px; }
+        h1 { margin-bottom: 30px; font-size: 24px; color: #333; }
+        .confirm-card { border: 1px solid #eee; border-radius: 8px; padding: 20px; margin-bottom: 30px; }
+        .form-group { margin-bottom: 15px; }
+        label { display: inline-block; width: 120px; font-weight: bold; color: #333; }
+        .value { display: inline-block; width: 400px; word-wrap: break-word; }
+        .file-list { margin-left: 120px; margin-top: 5px; padding: 8px; background-color: #f9f9f9; border-radius: 4px; }
+        .btn-group { text-align: center; margin-top: 20px; }
+        .btn { padding: 10px 30px; margin: 0 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        .btn-ok { background-color: #28a745; color: white; }
+        .btn-ng { background-color: #dc3545; color: white; }
+        .back-link { display: block; text-align: center; margin-top: 20px; color: #007bff; text-decoration: none; }
+        .approve-tip { padding: 10px; background-color: #e3f2fd; border-radius: 4px; margin-bottom: 20px; color: #0d47a1; font-size: 14px; }
+        .no-approve-tip { padding: 10px; background-color: #fff3cd; border-radius: 4px; margin-bottom: 20px; color: #85640d; font-size: 14px; }
+    </style>
+</head>
+<body>
+    <h1>設備状態 入力確認</h1>
+    <!-- 承認権限のヒント表示 -->
+    {% if form_data.has_approve_permission %}
+    <div class="approve-tip">✅ 你拥有审批权限，本次操作将自动完成审批记录</div>
+    {% else %}
+    <div class="no-approve-tip">⚠️ 你无审批权限，本次操作需设备管理员/系统管理员后续审批</div>
+    {% endif %}
+
+    <div class="confirm-card">
+        <div class="form-group">
+            <label>設備番号：</label>
+            <span class="value">{{ form_data.equipment_id }}</span>
+        </div>
+        <div class="form-group">
+            <label>設備名：</label>
+            <span class="value">{{ form_data.equipment_name }}</span>
+        </div>
+        <div class="form-group">
+            <label>設備状態：</label>
+            <span class="value">{{ form_data.status }}</span>
+        </div>
+        <div class="form-group">
+            <label>操作モード：</label>
+            <span class="value">{{ "状態開始" if form_data.form_mode == "new" else "状態終了/変更" }}</span>
+        </div>
+        {% if form_data.form_mode == "new" %}
+        <div class="form-group">
+            <label>開始時状況：</label>
+            <div class="value">{{ form_data.start_detail or "なし" }}</div>
+        </div>
+        {% else %}
+        <div class="form-group">
+            <label>元状態：</label>
+            <span class="value">{{ form_data.old_status }}</span>
+        </div>
+        <div class="form-group">
+            <label>終了時状況：</label>
+            <div class="value">{{ form_data.end_detail or "なし" }}</div>
+        </div>
+        {% endif %}
+        <div class="form-group">
+            <label>操作人：</label>
+            <span class="value">{{ form_data.current_user }}</span>
+        </div>
+        <div class="form-group">
+            <label>添付ファイル：</label>
+            <div class="value">{{ form_data.success_files|length if form_data.success_files else 0 }}件</div>
+            {% if form_data.success_files %}
+            <div class="file-list">
+                {% for file in form_data.success_files %}
+                <div>{{ file }}</div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <div class="btn-group">
+        <form action="/save_confirm" method="post" style="display: inline;">
+            <button type="submit" class="btn btn-ok">確認OK（保存）</button>
+        </form>
+        <a href="/cancel_confirm" class="btn btn-ng">確認NG（修正へ戻る）</a>
+    </div>
+</body>
+</html>

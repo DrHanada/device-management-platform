@@ -1,0 +1,830 @@
+from flask import Flask, render_template, request, redirect, url_for, session, flash, send_from_directory
+import pandas as pd
+from datetime import datetime, timedelta
+import os
+import shutil
+import uuid
+from openpyxl import Workbook, load_workbook
+from openpyxl.styles import Font, Alignment, Border, Side
+from openpyxl.utils import get_column_letter
+from werkzeug.security import generate_password_hash, check_password_hash
+
+# ===================== アプリ情報 =====================
+APP_NAME = "Device Management Platform"
+APP_VERSION = "0.0.1"
+__version__ = APP_VERSION
+
+# ===================== フォルダ位置の自動判定 =====================
+# app.py が設置されているフォルダを基準にする（固定パスを使わない）
+# これにより、app.py をどこに置いても、同じフォルダ直下の templates / Data_Storage を使用する
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+
+# テンプレートフォルダ：標準の「templates」を優先し、無ければ「template」も許容する
+TEMPLATE_FOLDER = os.path.join(BASE_DIR, "templates")
+if not os.path.isdir(TEMPLATE_FOLDER) and os.path.isdir(os.path.join(BASE_DIR, "template")):
+    TEMPLATE_FOLDER = os.path.join(BASE_DIR, "template")
+
+DATA_STORAGE_PATH = os.path.join(BASE_DIR, "Data_Storage")
+
+MASTER_USER_PATH = os.path.join(DATA_STORAGE_PATH, "User_Master.xlsx")
+MASTER_FILE_PATH = os.path.join(DATA_STORAGE_PATH, "Equipment_Master.xlsx")
+LOG_FILE_PATH = os.path.join(DATA_STORAGE_PATH, "Equipment_Status_Log.xlsx")
+UPLOAD_FOLDER = os.path.join(DATA_STORAGE_PATH, "attachments")
+UPLOAD_TEMP_FOLDER = os.path.join(DATA_STORAGE_PATH, "temp_attach")
+
+# ===================== セキュリティ設定（環境変数で上書き可能） =====================
+# 本番運用では必ず環境変数 DMP_SECRET_KEY に任意の長い文字列を設定してください。
+SECRET_KEY = os.environ.get("DMP_SECRET_KEY", "").strip()
+if not SECRET_KEY:
+    SECRET_KEY = "change-me-equipment-management-0001"
+    print("警告：環境変数 DMP_SECRET_KEY が未設定です。既定キーで起動します（本番では必ず設定してください）。")
+
+# ===================== Flaskアプリ初期化 =====================
+# app = Flask(...) と secret_key の設定は、このファイル内で「ここ1か所だけ」にしてください。
+app = Flask(__name__, template_folder=TEMPLATE_FOLDER)
+app.secret_key = SECRET_KEY
+app.config["SECRET_KEY"] = SECRET_KEY
+app.permanent_session_lifetime = timedelta(hours=1)
+
+# ディレクトリ作成（存在しない場合は自動生成）
+os.makedirs(DATA_STORAGE_PATH, exist_ok=True)
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(UPLOAD_TEMP_FOLDER, exist_ok=True)
+app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+app.config['UPLOAD_TEMP_FOLDER'] = UPLOAD_TEMP_FOLDER
+
+# ===================== Excelフォーマット設定 =====================
+EXCEL_FONT = Font(name="Microsoft YaHei", size=10)
+CENTER_ALIGNMENT = Alignment(horizontal='center', vertical='center')
+STATUS_OPTIONS = ["维护中", "故障中", "修理中", "改造中", "发生异常", "其他"]
+
+# LOG列の順序（指定通り）
+LOG_COLUMNS = [
+    "设备编号", "设备状态", "状态开始时间", "开始时状况", "开始时操作人", "开始时附件",
+    "状态结束时间", "结束时状况", "结束时操作人", "结束时附件",
+    "审批人", "审批时间"
+]
+
+USER_COLUMNS = ["用户名", "密码哈希", "角色"]
+ROLE_MAP = {
+    "sys_admin": "系统管理员",
+    "eq_admin": "设备管理员",
+    "eq_staff": "设备担当者",
+    "eq_user": "设备使用者"
+}
+EQ_USER_ALLOW_STATUS = ["故障中", "发生异常"]
+
+# ===================== ファイル初期化共通関数 =====================
+def init_excel_file(file_path, sheet_name, columns):
+    if not os.path.exists(file_path):
+        wb = Workbook()
+        wb.remove(wb.active)
+        ws = wb.create_sheet(title=sheet_name)
+        for col_idx, col_name in enumerate(columns, 1):
+            cell = ws.cell(row=1, column=col_idx, value=col_name)
+            cell.font = EXCEL_FONT
+            cell.alignment = CENTER_ALIGNMENT
+        wb.save(file_path)
+        wb.close()
+    else:
+        wb = load_workbook(file_path)
+        if sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            existing_headers = [ws.cell(row=1, column=col).value for col in range(1, ws.max_column+1)]
+            for col_name in columns:
+                if col_name not in existing_headers:
+                    new_col = ws.max_column + 1
+                    cell = ws.cell(row=1, column=new_col, value=col_name)
+                    cell.font = EXCEL_FONT
+                    cell.alignment = CENTER_ALIGNMENT
+        wb.save(file_path)
+        wb.close()
+
+# ===================== ユーザーマスター初期化 =====================
+def init_user_master():
+    init_excel_file(MASTER_USER_PATH, "User_List", USER_COLUMNS)
+    df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
+    if not df[df["用户名"] == "admin"].any().any():
+        hashed_pw = generate_password_hash("88888888")
+        new_row = pd.DataFrame({"用户名": ["admin"], "密码哈希": [hashed_pw], "角色": ["sys_admin"]})
+        df = pd.concat([df, new_row], ignore_index=True)
+        with pd.ExcelWriter(MASTER_USER_PATH, engine='openpyxl', mode='w') as writer:
+            df.to_excel(writer, sheet_name="User_List", index=False)
+
+# ===================== ログファイル初期化 =====================
+def init_log_file():
+    init_excel_file(LOG_FILE_PATH, "Status_Log", LOG_COLUMNS)
+
+# ===================== ユーザー管理コア関数 =====================
+def get_all_users():
+    init_user_master()
+    try:
+        df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
+        df = df.dropna(subset=["用户名"])
+        df["角色"] = df["角色"].fillna("")
+        return df.to_dict('records')
+    except Exception as e:
+        return []
+
+def get_user_info(username):
+    users = get_all_users()
+    for user in users:
+        if user["用户名"] == username:
+            return user["密码哈希"], user.get("角色", "")
+    return None, ""
+
+def add_user(username, password, role):
+    if get_user_info(username)[0]:
+        return False, "用户名已存在"
+    if role not in ROLE_MAP.keys():
+        return False, "无效的角色类型"
+    try:
+        df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
+        new_row = pd.DataFrame({
+            "用户名": [username],
+            "密码哈希": [generate_password_hash(password)],
+            "角色": [role]
+        })
+        df = pd.concat([df, new_row], ignore_index=True)
+        save_excel_preserve_format(df, MASTER_USER_PATH, "User_List")
+        return True, f"用户添加成功"
+    except Exception as e:
+        return False, f"添加失败"
+
+def delete_user(username):
+    if username == "admin":
+        return False, "admin用户不可删除"
+    if not get_user_info(username)[0]:
+        return False, "用户不存在"
+    try:
+        df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
+        df = df[df["用户名"] != username]
+        save_excel_preserve_format(df, MASTER_USER_PATH, "User_List")
+        return True, "用户删除成功"
+    except Exception as e:
+        return False, f"删除失败"
+
+def change_password(username, old_password, new_password):
+    hashed_pw, _ = get_user_info(username)
+    if not hashed_pw or not check_password_hash(hashed_pw, old_password):
+        return False, "原密码错误"
+    try:
+        df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
+        df.loc[df["用户名"] == username, "密码哈希"] = generate_password_hash(new_password)
+        save_excel_preserve_format(df, MASTER_USER_PATH, "User_List")
+        return True, "密码修改成功"
+    except Exception as e:
+        return False, f"修改失败"
+
+# ===================== ログイン状態・ロール権限検証関数 =====================
+def is_authenticated():
+    return "username" in session and "role" in session
+
+def get_current_role():
+    return session.get("role", "") if is_authenticated() else ""
+
+def is_sys_admin():
+    return is_authenticated() and get_current_role() == "sys_admin"
+
+def is_eq_admin():
+    return is_authenticated() and get_current_role() == "eq_admin"
+
+def is_eq_staff():
+    return is_authenticated() and get_current_role() == "eq_staff"
+
+def is_eq_user():
+    return is_authenticated() and get_current_role() == "eq_user"
+
+def has_approve_permission():
+    return is_sys_admin() or is_eq_admin()
+
+def has_log_edit_permission():
+    return is_sys_admin() or is_eq_admin()
+
+def can_start_status(status):
+    role = get_current_role()
+    if is_sys_admin() or is_eq_admin() or is_eq_staff():
+        return True
+    elif is_eq_user() and status in EQ_USER_ALLOW_STATUS:
+        return True
+    else:
+        return False
+
+def can_close_status():
+    role = get_current_role()
+    return is_sys_admin() or is_eq_admin() or is_eq_staff() or is_eq_user()
+
+# ===================== ✅ 修正：Excel格式完全保存（字体/罫線/列宽 永久保留） =====================
+def save_excel_preserve_format(df, file_path, sheet_name="Status_Log"):
+    if sheet_name == "Status_Log":
+        df = df.reindex(columns=LOG_COLUMNS, fill_value="")
+    elif sheet_name == "User_List":
+        df = df.reindex(columns=USER_COLUMNS, fill_value="")
+    
+    if "设备编号" in df.columns:
+        df["设备编号"] = df["设备编号"].astype(str).str.strip().str.replace("Q", "").str.upper()
+
+    wb = load_workbook(file_path)
+    ws = wb[sheet_name]
+    
+    col_widths = {}
+    for col in ws.columns:
+        col_letter = get_column_letter(col[0].column)
+        col_widths[col_letter] = ws.column_dimensions[col_letter].width
+
+    # データ行のみ書き込み（ヘッダーに触れない）
+    for row_idx, row_data in enumerate(df.values, start=2):
+        for col_idx, value in enumerate(row_data, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=value)
+
+    # 列幅復元
+    for col_letter, width in col_widths.items():
+        ws.column_dimensions[col_letter].width = width
+
+    # セルフォーマット + 【追加】自動改行 + 行高自動調整
+    for row in ws.iter_rows(min_row=2, max_row=ws.max_row):
+        for cell in row:
+            # 罫線
+            cell.border = Border(left=Side(style='thin'),right=Side(style='thin'),top=Side(style='thin'),bottom=Side(style='thin'))
+            cell.font = EXCEL_FONT
+            # ✅ 追加：セル内自動改行
+            cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+        # ✅ 追加：行の高さを自動調整
+        ws.row_dimensions[cell.row].auto_size = True
+
+    wb.save(file_path)
+    wb.close()
+
+# ===================== 設備管理コア関数 =====================
+# 修正：開始時状況・添付ファイルを追加で返す
+def check_unfinished(equipment_id):
+    init_log_file()
+    target_id = str(equipment_id).strip().replace("Q", "").upper()
+    try:
+        df = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+    except Exception as e:
+        return False, "", "", ""
+    if df.empty:
+        return False, "", "", ""
+    
+    df["设备编号"] = df["设备编号"].astype(str).str.strip().str.replace("Q", "").str.upper()
+    df["状态结束时间"] = df["状态结束时间"].astype(str).str.strip()
+
+    # 未終了のレコードを検索
+    mask = (df["设备编号"] == target_id) & (df["状态结束时间"] == "")
+    if len(df[mask]) == 0:
+        return False, "", "", ""
+    
+    # 開始時情報を取得
+    unfinished_status = df.loc[mask, "设备状态"].values[0]
+    start_detail = df.loc[mask, "开始时状况"].values[0]
+    start_attach = df.loc[mask, "开始时附件"].values[0]
+    
+    return True, unfinished_status, start_detail, start_attach
+
+# 【新增】获取所有未完了设备列表（重複排除）
+def get_all_unfinished_equipment():
+    init_log_file()
+    unfinished_list = []
+    eq_ids, eq_id_to_name = get_valid_equipment_ids()
+    
+    try:
+        df = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+        df = df.fillna("")
+        df["设备编号"] = df["设备编号"].astype(str).str.strip().str.replace("Q", "").str.upper()
+        df["状态结束时间"] = df["状态结束时间"].astype(str).str.strip()
+        
+        # 筛选未完了记录 + 重複排除（同一设备只保留1条）
+        mask = df["状态结束时间"] == ""
+        unfinished_df = df[mask].drop_duplicates(subset=["设备编号"], keep="last")
+        
+        for _, row in unfinished_df.iterrows():
+            eq_id = row["设备编号"]
+            unfinished_list.append({
+                "equipment_id": eq_id,
+                "equipment_name": eq_id_to_name.get(eq_id, "未知设备"),
+                "status": row["设备状态"],
+                "start_time": row["状态开始时间"],
+                "start_operator": row["开始时操作人"]
+            })
+    except FileNotFoundError:
+        # ログファイルが存在しない場合の対応
+        print("设备状态日志文件不存在，暂无未完了设备")
+    except Exception as e:
+        print(f"获取未完了设备列表失败：{str(e)}")
+    
+    return unfinished_list
+
+def get_valid_equipment_ids():
+    valid_ids = []
+    eq_id_to_name = {}
+    try:
+        df_master = pd.read_excel(MASTER_FILE_PATH, sheet_name="Master_List", dtype={"设备编号": str}, keep_default_na=False)
+        df_master = df_master.dropna(subset=["设备编号", "设备名称"])
+        df_master["设备编号_str"] = df_master["设备编号"].astype(str).str.strip().str.replace("Q", "").str.upper()
+        valid_ids = df_master["设备编号_str"].tolist()
+        eq_id_to_name = dict(zip(df_master["设备编号_str"], df_master["设备名称"]))
+    except Exception as e:
+        pass
+    return valid_ids, eq_id_to_name
+
+def save_temp_attach(files):
+    temp_dir = str(uuid.uuid4())
+    temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
+    os.makedirs(temp_dir_path, exist_ok=True)
+    success_files = []
+    for file in files:
+        if file.filename == "":
+            continue
+        file_path = os.path.join(temp_dir_path, file.filename)
+        file.save(file_path)
+        success_files.append(file.filename)
+    return temp_dir, success_files
+
+def move_temp_attach(temp_dir, equipment_id):
+    temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
+    target_dir = os.path.join(app.config['UPLOAD_FOLDER'], str(equipment_id))
+    os.makedirs(target_dir, exist_ok=True)
+    success_files = []
+    if os.path.exists(temp_dir_path):
+        for file_name in os.listdir(temp_dir_path):
+            temp_file = os.path.join(temp_dir_path, file_name)
+            target_file = os.path.join(target_dir, file_name)
+            if not os.path.exists(target_file):
+                shutil.move(temp_file, target_file)
+                success_files.append(file_name)
+        shutil.rmtree(temp_dir_path)
+    return success_files
+
+def delete_temp_attach(temp_dir):
+    temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
+    if os.path.exists(temp_dir_path):
+        shutil.rmtree(temp_dir_path)
+
+# ===================== 手動承認用コア関数 =====================
+def get_all_logs():
+    init_log_file()
+    try:
+        df = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+        df = df.fillna("")
+        return df.to_dict('records')
+    except Exception as e:
+        return []
+
+def approve_log(row_index):
+    if not has_approve_permission():
+        return False, "权限不足"
+    try:
+        df = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+        row_idx = int(row_index)
+        if row_idx < 0 or row_idx >= len(df):
+            return False, "记录不存在"
+        if df.loc[row_idx, "审批人"] != "":
+            return False, "已审批"
+        if df.loc[row_idx, "状态结束时间"] == "":
+            return False, "状态未结束"
+        
+        df.loc[row_idx, "审批人"] = session["username"]
+        df.loc[row_idx, "审批时间"] = datetime.now().strftime("%Y/%m/%d %H:%M")
+        save_excel_preserve_format(df, LOG_FILE_PATH)
+        return True, "审批成功"
+    except Exception as e:
+        return False, f"审批失败"
+
+# ===================== ルーティング：ログイン/ログアウト =====================
+@app.route("/login", methods=["GET", "POST"])
+def login():
+    init_user_master()
+    users = get_all_users()
+    username_list = [user["用户名"] for user in users]
+    if request.method == "POST":
+        username = request.form.get("username")
+        password = request.form.get("password")
+        hashed_pw, role = get_user_info(username)
+        if hashed_pw and check_password_hash(hashed_pw, password):
+            session["username"] = username
+            session["role"] = role
+            if is_sys_admin():
+                return redirect(url_for("user_manage"))
+            else:
+                return redirect(url_for("index"))
+        else:
+            flash("用户名或密码错误")
+    return render_template("login.html", username_list=username_list)
+
+@app.route("/logout")
+def logout():
+    session.clear()
+    for temp_dir in os.listdir(app.config['UPLOAD_TEMP_FOLDER']):
+        shutil.rmtree(os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir), ignore_errors=True)
+    return redirect(url_for("login"))
+
+# ===================== ルーティング：ユーザー管理 =====================
+@app.route("/user_manage")
+def user_manage():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    users = get_all_users() if is_sys_admin() else []
+    return render_template(
+        "user_manage.html", 
+        users=users, 
+        current_user=session["username"], 
+        current_role=get_current_role(),
+        is_sys_admin=is_sys_admin(),
+        ROLE_MAP=ROLE_MAP
+    )
+
+# ===================== ルーティング：パスワード変更（独立画面） =====================
+@app.route("/change_pwd", methods=["GET", "POST"])
+def change_pwd():
+    # ログイン確認
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    # GET：画面表示
+    if request.method == "GET":
+        return render_template("change_pwd.html", 
+                             current_user=session["username"],
+                             current_role=get_current_role(),
+                             ROLE_MAP=ROLE_MAP)
+    # POST：パスワード変更処理
+    old_pwd = request.form.get("old_password").strip()
+    new_pwd = request.form.get("new_password").strip()
+    confirm_pwd = request.form.get("confirm_password").strip()
+    # 入力チェック
+    if not old_pwd or not new_pwd or new_pwd != confirm_pwd:
+        flash("密码输入错误，请确认新密码两次输入一致")
+        return redirect(url_for("change_pwd"))
+    # パスワード変更実行
+    success, msg = change_password(session["username"], old_pwd, new_pwd)
+    flash(msg)
+    return redirect(url_for("change_pwd"))
+
+@app.route("/add_user", methods=["POST"])
+def add_user_route():
+    if not is_sys_admin():
+        flash("权限不足")
+        return redirect(url_for("user_manage"))
+    username = request.form.get("username").strip()
+    password = request.form.get("password").strip()
+    role = request.form.get("role").strip()
+    if not username or not password or not role:
+        flash("所有项不能为空")
+        return redirect(url_for("user_manage"))
+    success, msg = add_user(username, password, role)
+    flash(msg)
+    return redirect(url_for("user_manage"))
+
+@app.route("/delete_user/<username>")
+def delete_user_route(username):
+    if not is_sys_admin():
+        flash("权限不足")
+        return redirect(url_for("user_manage"))
+    if username == session.get("username"):
+        flash("无法删除当前用户")
+        return redirect(url_for("user_manage"))
+    success, msg = delete_user(username)
+    flash(msg)
+    return redirect(url_for("user_manage"))
+
+@app.route("/change_password", methods=["POST"])
+def change_password_route():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    current_user = session["username"]
+    old_pw = request.form.get("old_password").strip()
+    new_pw = request.form.get("new_password").strip()
+    confirm_pw = request.form.get("confirm_password").strip()
+    if not old_pw or not new_pw or new_pw != confirm_pw:
+        flash("密码输入错误")
+        return redirect(url_for("user_manage"))
+    success, msg = change_password(current_user, old_pw, new_pw)
+    flash(msg)
+    return redirect(url_for("user_manage"))
+
+# ===================== ルーティング：設備管理 =====================
+@app.route('/')
+def index():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    
+    equipment_ids, eq_id_to_name = get_valid_equipment_ids()
+    eq_unfinished_map = {}
+    eq_unfinished_status = {}
+    # 追加：開始時状況・添付ファイルを格納
+    eq_start_detail = {}
+    eq_start_attach = {}
+    
+    for eq_id in equipment_ids:
+        # 変更：4つの値を受け取る
+        has_unfin, status, start_detail, start_attach = check_unfinished(eq_id)
+        eq_unfinished_map[eq_id] = has_unfin
+        eq_unfinished_status[eq_id] = status
+        eq_start_detail[eq_id] = start_detail
+        eq_start_attach[eq_id] = start_attach
+
+    form_data = session.get("form_data", {})
+    file_names = form_data.pop("success_files", [])
+    session["form_data"] = form_data
+    session["file_names"] = file_names
+
+    return render_template(
+        "index.html",
+        equipment_ids=equipment_ids,
+        eq_id_to_name=eq_id_to_name,
+        status_options=STATUS_OPTIONS,
+        eq_unfinished_map=eq_unfinished_map,
+        eq_unfinished_status=eq_unfinished_status,
+        # 追加：テンプレートに渡す
+        eq_start_detail=eq_start_detail,
+        eq_start_attach=eq_start_attach,
+        current_user=session["username"],
+        current_role=get_current_role(),
+        form_data=form_data,
+        file_names=file_names,
+        is_eq_user=is_eq_user(),
+        EQ_USER_ALLOW_STATUS=EQ_USER_ALLOW_STATUS,
+        can_close_status=can_close_status(),
+        has_approve_permission=has_approve_permission(),
+        ROLE_MAP=ROLE_MAP
+    )
+
+# 【新增】未完了设备列表页面
+@app.route('/unfinished_list')
+def unfinished_list():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    
+    # 全登録者がリストを閲覧可能（維持）
+    unfinished_equipment = get_all_unfinished_equipment()
+    
+    return render_template(
+        "unfinished_list.html",
+        unfinished_equipment=unfinished_equipment,
+        current_user=session["username"],
+        current_role=get_current_role(),
+        ROLE_MAP=ROLE_MAP,
+        has_approve_permission=has_approve_permission(),
+        is_sys_admin=is_sys_admin(),
+        # ===== 修正箇所：既存の権限関数を直接渡す（シンプルで確実） =====
+        can_close_status=can_close_status()
+    )
+
+@app.route("/confirm", methods=["POST"])
+def confirm():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    
+    equipment_id = str(request.form.get("equipment_id", "")).strip().replace("Q", "").upper()
+    status = request.form.get("status", "").strip()
+    form_mode = request.form.get("form_mode", "new").strip()
+    start_detail = request.form.get("start_detail", "").strip()  # 画面から入力された開始時状況
+    end_detail = request.form.get("end_detail", "").strip()
+    current_user = session["username"]
+
+    # ===== 追加：設備使用者の操作制限ロジック START =====
+    if is_eq_user():
+        # 未完了状態の確認（戻り値：有無, 未完了状態名, 開始状況, 開始添付）
+        has_unfin, unfin_status, start_detail_log, start_attach_log = check_unfinished(equipment_id)
+        if has_unfin:
+            # ケース1：未完了状態が「发生异常」の場合
+            if unfin_status == "发生异常":
+                status = "故障中"  # 状態を「故障中」に固定
+                start_detail = start_detail_log  # 状況入力欄に開始時状況を代入
+            # ケース2：未完了状態が「发生异常以外」の場合
+            else:
+                flash("该设备存在非异常的未完成状态，无法输入，请确认！")
+                return redirect(url_for("index"))  # 初期画面にリダイレクト
+    # ===== 追加：設備使用者の操作制限ロジック END =====
+
+    if form_mode == "new" and not can_start_status(status):
+        flash(f"权限不足，仅可选择故障中/异常发生")
+        return redirect(url_for("index"))
+    if form_mode == "close" and not can_close_status():
+        flash("权限不足，无法结束状态")
+        return redirect(url_for("index"))
+
+    _, eq_id_to_name = get_valid_equipment_ids()
+    equipment_name = eq_id_to_name.get(equipment_id, "")
+    
+    # ✅ 修正：開始モードのときは、画面からの入力値を優先する
+    if form_mode == "new":
+        has_unfinished = False
+        old_status = ""
+        # start_detail は画面からの値を使う（上書きしない）
+    else:
+        has_unfinished, old_status, start_detail_from_log, start_attach_from_log = check_unfinished(equipment_id)
+
+    attachments = request.files.getlist('attachments')
+    temp_dir, success_files = save_temp_attach(attachments)
+
+    form_data = {
+        "equipment_id": equipment_id,
+        "equipment_name": equipment_name,
+        "status": status,
+        "form_mode": form_mode,
+        "start_detail": start_detail,   # ✅ 正しく画面の値を保存
+        "end_detail": end_detail,
+        "old_status": old_status,
+        "has_unfinished": has_unfinished,
+        "temp_dir": temp_dir,
+        "success_files": success_files,
+        "current_user": current_user
+    }
+    session["form_data"] = form_data
+
+    return render_template("confirm.html", form_data=form_data, ROLE_MAP=ROLE_MAP)
+
+@app.route("/save_confirm", methods=["POST"])
+def save_confirm():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    
+    form_data = session.get("form_data", {})
+    if not form_data:
+        flash("数据错误，请重新输入")
+        return redirect(url_for("index"))
+
+    equipment_id = form_data["equipment_id"]
+    status = form_data["status"]
+    form_mode = form_data["form_mode"]
+    start_detail = form_data["start_detail"]
+    end_detail = form_data["end_detail"]
+    old_status = form_data["old_status"]
+    temp_dir = form_data["temp_dir"]
+    current_user = form_data["current_user"]
+    success_files = move_temp_attach(temp_dir, equipment_id)
+    attach_str = "\n".join(success_files)  # 改行で添付ファイル記録
+    current_time = datetime.now().strftime("%Y/%m/%d %H:%M")
+
+    approve_person = ""
+    approve_time = ""
+
+    init_log_file()
+    try:
+        if form_mode == "new" and not form_data["has_unfinished"]:
+            new_row = {
+                "设备编号": equipment_id,
+                "设备状态": status,
+                "状态开始时间": current_time,
+                "开始时状况": start_detail,
+                "开始时操作人": current_user,
+                "开始时附件": attach_str,
+                "状态结束时间": "",
+                "结束时状况": "",
+                "结束时操作人": "",
+                "结束时附件": "",
+                "审批人": approve_person,
+                "审批时间": approve_time
+            }
+            df_existing = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+            df_combined = pd.concat([df_existing, pd.DataFrame([new_row])], ignore_index=True)
+            save_excel_preserve_format(df_combined, LOG_FILE_PATH)
+
+        elif form_mode == "close" and form_data["has_unfinished"]:
+            df = pd.read_excel(LOG_FILE_PATH, sheet_name="Status_Log", dtype={"设备编号": str}, keep_default_na=False)
+            df["设备编号"] = df["设备编号"].astype(str).str.strip().str.replace("Q", "").str.upper()
+            df["状态结束时间"] = df["状态结束时间"].astype(str).str.strip()
+            mask = (df["设备编号"] == equipment_id) & (df["状态结束时间"] == "")
+            if not df[mask].empty:
+                idx = df[mask].index[0]
+                # ✅ 修正1：故障中終了時の添付ファイルを記録（必須）
+                df.loc[idx, "状态结束时间"] = current_time
+                df.loc[idx, "结束时操作人"] = current_user
+                df.loc[idx, "结束时附件"] = attach_str  # 終了時添付を追加
+                df.loc[idx, "审批人"] = approve_person
+                df.loc[idx, "审批时间"] = approve_time
+
+                # 状態を変更して記録する場合（故障中→修正中）
+                if status != old_status and status != "":
+                    df.loc[idx, "结束时状况"] = f"{old_status}→{status}"
+                    # ✅ 修正2：修正中開始時の添付ファイルを記録
+                    new_row = {
+                        "设备编号": equipment_id,
+                        "设备状态": status,
+                        "状态开始时间": current_time,
+                        "开始时状况": end_detail,
+                        "开始时操作人": current_user,
+                        "开始时附件": attach_str,  # 新規開始時添付を追加
+                        "状态结束时间": "",
+                        "结束时状况": "",
+                        "结束时操作人": "",
+                        "结束时附件": "",
+                        "审批人": approve_person,
+                        "审批时间": approve_time
+                    }
+                    df = pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+                else:
+                    df.loc[idx, "结束时状况"] = end_detail
+                    df.loc[idx, "结束时附件"] = attach_str  # 状態変更なしの場合も添付記録
+
+            save_excel_preserve_format(df, LOG_FILE_PATH)
+
+        session.pop("form_data", None)
+        return render_template("success.html", current_user=current_user, current_role=get_current_role(), ROLE_MAP=ROLE_MAP)
+    except Exception as e:
+        delete_temp_attach(temp_dir)
+        flash(f"保存失败：{str(e)}")
+        return redirect(url_for("index"))
+
+@app.route("/cancel_confirm", methods=["GET"])
+def cancel_confirm():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    
+    form_data = session.get("form_data", {})
+    if form_data and "temp_dir" in form_data:
+        delete_temp_attach(form_data["temp_dir"])
+    return redirect(url_for("index"))
+
+# ===================== ルーティング：手動承認機能 =====================
+@app.route("/approve_list")
+def approve_list():
+    if not is_authenticated():
+        return redirect(url_for("login"))
+    if not has_approve_permission():
+        flash("权限不足")
+        return redirect(url_for("index"))
+    
+    logs = get_all_logs()
+    _, eq_id_to_name = get_valid_equipment_ids()
+    return render_template(
+        "approve_list.html",
+        logs=logs,
+        eq_id_to_name=eq_id_to_name,
+        current_user=session["username"],
+        current_role=get_current_role(),
+        ROLE_MAP=ROLE_MAP
+    )
+
+@app.route("/approve/<int:row_index>")
+def approve_route(row_index):
+    if not is_authenticated() or not has_approve_permission():
+        flash("权限不足")
+        return redirect(url_for("index"))
+    
+    success, msg = approve_log(row_index)
+    flash(msg)
+    return redirect(url_for("approve_list"))
+
+# ===================== ルーティング：添付ファイルダウンロード（追加） =====================
+@app.route('/attachments/<eq_id>/<filename>')
+def get_attachment(eq_id, filename):
+    # 添付ファイルフォルダからファイルを返す
+    return send_from_directory(app.config['UPLOAD_FOLDER'], f"{eq_id}/{filename}", as_attachment=False)
+
+# ===================== ルーティング：承認詳細確認画面（追加） =====================
+@app.route('/approve_detail/<int:row_index>')
+def approve_detail(row_index):
+    if not is_authenticated() or not has_approve_permission():
+        flash("权限不足")
+        return redirect(url_for("index"))
+    
+    # 全ログを取得し、指定行のデータを抽出
+    logs = get_all_logs()
+    if row_index < 0 or row_index >= len(logs):
+        flash("记录不存在")
+        return redirect(url_for("approve_list"))
+    
+    log_data = logs[row_index]
+    _, eq_id_to_name = get_valid_equipment_ids()
+
+    return render_template(
+        "approve_detail.html",
+        log_data=log_data,
+        eq_name=eq_id_to_name.get(log_data["设备编号"], "未知设备"),
+        row_index=row_index,
+        current_user=session["username"],
+        current_role=get_current_role(),
+        ROLE_MAP=ROLE_MAP
+    )
+
+# ===================== 設定の安全確認（多重初期化・設定漏れ対策） =====================
+# 万一 app が複数回生成された場合でも、secret_key / セッション設定が失われないようにする
+if not app.secret_key:
+    app.secret_key = SECRET_KEY
+    app.config["SECRET_KEY"] = SECRET_KEY
+if app.config.get("PERMANENT_SESSION_LIFETIME") is None:
+    app.permanent_session_lifetime = timedelta(hours=1)
+app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
+app.config['UPLOAD_TEMP_FOLDER'] = UPLOAD_TEMP_FOLDER
+
+# ===================== アプリ起動 =====================
+if __name__ == "__main__":
+    HOST = os.environ.get("DMP_HOST", "0.0.0.0")
+    PORT = int(os.environ.get("DMP_PORT", "5000"))
+    DEBUG = os.environ.get("DMP_DEBUG", "1").strip().lower() in ("1", "true", "yes", "on")
+
+    # 起動時に使用フォルダを表示（設置場所の確認用）
+    print(f"{APP_NAME} v{APP_VERSION}")
+    print(f"アプリ設置フォルダ (BASE_DIR)      : {BASE_DIR}")
+    print(f"テンプレートフォルダ (templates)   : {TEMPLATE_FOLDER}")
+    print(f"データ保存フォルダ (Data_Storage)  : {DATA_STORAGE_PATH}")
+    if not os.path.isdir(TEMPLATE_FOLDER):
+        print("警告：templates フォルダが見つかりません。app.py と同じ階層に templates フォルダを配置してください。")
+    if not os.path.exists(MASTER_FILE_PATH):
+        print("警告：Data_Storage/Equipment_Master.xlsx が見つかりません。sample フォルダからコピーして配置してください。")
+
+    init_user_master()
+    init_log_file()
+    app.run(host=HOST, port=PORT, debug=DEBUG)
+#（注：内容由AI生成）

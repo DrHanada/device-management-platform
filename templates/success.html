@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>保存成功 | 生产设备状态管理平台</title>
+    <style>
+        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
+        body { max-width: 500px; margin: 100px auto; padding: 20px; text-align: center; }
+        .success-icon { font-size: 60px; color: #28a745; margin-bottom: 20px; }
+        h1 { font-size: 28px; color: #333; margin-bottom: 10px; }
+        p { font-size: 16px; color: #666; margin-bottom: 10px; line-height: 1.5; }
+        .role-info { font-size: 14px; color: #0d47a1; margin-bottom: 30px; padding: 8px; background-color: #e3f2fd; border-radius: 4px; display: inline-block; }
+        .btn { padding: 10px 30px; margin: 0 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; text-decoration: none; display: inline-block; }
+        .btn-back { background-color: #007bff; color: white; }
+        .btn-logout { background-color: #dc3545; color: white; }
+    </style>
+</head>
+<body>
+    <div class="success-icon">✅</div>
+    <h1>保存が完了しました</h1>
+    <p>設備状態情報が正常にログファイルに記録されました</p>
+    <div class="role-info">
+        操作人：{{ current_user }} | 角色：{{ ROLE_MAP.get(current_role, '未分配角色') }}
+    </div>
+    <div>
+        <a href="/" class="btn btn-back">入力画面へ戻る</a>
+        <a href="/logout" class="btn btn-logout">ログアウト</a>
+    </div>
+</body>
+</html>

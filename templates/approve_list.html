@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>状态审批 | 生产设备状态管理平台</title>
+    <style>
+        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
+        body { max-width: 1200px; margin: 40px auto; padding: 20px; }
+        h1 { margin-bottom: 20px; font-size: 24px; }
+        .user-info { text-align: right; margin-bottom: 15px; }
+        .filter-bar {
+            margin: 20px 0;
+            padding: 10px;
+            background-color: #f8f9fa;
+            border-radius: 4px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            position: relative; /* 修复联想框定位 */
+        }
+        .filter-bar select, .filter-bar input {
+            padding: 6px 12px;
+            border-radius: 4px;
+            border: 1px solid #ccc;
+        }
+        .link { color: #007bff; text-decoration: none; margin-left: 10px; }
+        .logout { color: #dc3545; }
+        .flash-msg { padding: 10px; margin-bottom: 20px; border-radius: 4px; }
+        .success { background-color: #d4edda; color: #155724; }
+        .error { background-color: #f8f9fa; color: #721c24; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
+        th, td { padding: 10px; text-align: center; border: 1px solid #ddd; }
+        th { background-color: #f8f9fa; font-weight: bold; }
+        .status-unfinish { background-color: #f8f9fa; color: #6c757d; }
+        .status-wait { background-color: #fff3cd; color: #85640d; }
+        .status-done { background-color: #d4edda; color: #155724; }
+        .btn-approve { padding: 5px 15px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; }
+        .btn-disabled { background-color: #ccc; cursor: not-allowed; padding: 5px 15px; border: none; border-radius: 4px; color: #333; }
+        .tip { color: #666; font-size: 14px; margin-bottom: 15px; }
+        /* 设备编号联想样式 */
+        .suggestions {
+            position: absolute;
+            background: white;
+            border: 1px solid #ccc;
+            width: 200px;
+            max-height: 200px;
+            overflow-y: auto;
+            z-index: 100;
+            top: 40px;
+            left: 280px;
+        }
+        .suggestion-item {
+            padding: 6px 12px;
+            cursor: pointer;
+        }
+        .suggestion-item:hover {
+            background-color: #f0f0f0;
+        }
+        .hide {
+            display: none !important;
+        }
+    </style>
+</head>
+<body>
+    <h1>设备状态记录审批管理</h1>
+    <div class="user-info">
+        当前用户：{{ current_user }}（{{ ROLE_MAP.get(current_role) }}）
+        <a href="/" class="link">返回设备管理</a>
+        <a href="/logout" class="link logout">退出登录</a>
+    </div>
+
+    <!-- 筛选栏：整合状态+设备编号 -->
+    <div class="filter-bar">
+        <span>显示切换：</span>
+        <select id="statusFilter" onchange="filterTable()">
+            <option value="all">全部记录</option>
+            <option value="unfinish">未结束</option>
+            <option value="wait">待审批</option>
+        </select>
+
+        <!-- 设备编号输入框（修复：放入筛选栏内） -->
+        <span>设备编号：</span>
+        <input
+            type="text"
+            id="eqFilter"
+            placeholder="输入设备编号筛选"
+            oninput="filterTable()"
+            autocomplete="off"
+        >
+        <!-- 联想提示框 -->
+        <div id="eqSuggestions" class="suggestions hide"></div>
+    </div>
+
+    <div class="tip">⚠️ 操作规则：未结束→不可批准 / 待审批→可批准 / 已审批→完成</div>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for msg in messages %}
+            <div class="flash-msg {{ 'success' if '成功' in msg else 'error' }}">
+                {{ msg }}
+            </div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <table id="approveTable">
+        <thead>
+            <tr>
+                <th>序号</th>
+                <th>设备编号</th>
+                <th>设备名称</th>
+                <th>设备状态</th>
+                <th>开始时间</th>
+                <th>结束时间</th>
+                <th>操作人</th>
+                <th>批准状态</th>
+                <th>审批人</th>
+                <th>审批时间</th>
+                <th>操作</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for log in logs %}
+            <!-- 修复：添加 data-eqid 属性，筛选必备 -->
+            <tr class="log-row" 
+                data-status="{{ 'unfinish' if log.状态结束时间 == '' else ('wait' if not log.审批人 else 'done') }}"
+                data-eqid="{{ log.设备编号 }}">
+                <td>{{ loop.index0 + 1 }}</td>
+                <td>{{ log.设备编号 }}</td>
+                <td>{{ eq_id_to_name.get(log.设备编号, '未知设备') }}</td>
+                <td>{{ log.设备状态 }}</td>
+                <td>{{ log.状态开始时间 }}</td>
+                <td>{{ log.状态结束时间 or '未结束' }}</td>
+                <td>{{ log.开始时操作人 }} / {{ log.结束时操作人 }}</td>
+                
+                <td class="
+                    {% if log.状态结束时间 == '' %}status-unfinish
+                    {% elif not log.审批人 %}status-wait
+                    {% else %}status-done{% endif %}
+                ">
+                    {% if log.状态结束时间 == '' %}
+                        未结束
+                    {% elif not log.审批人 %}
+                        待审批
+                    {% else %}
+                        已审批
+                    {% endif %}
+                </td>
+                
+                <td>{{ log.审批人 or '-' }}</td>
+                <td>{{ log.审批时间 or '-' }}</td>
+                
+                <td>
+                    {% if log.状态结束时间 == '' %}
+                        <button class="btn-disabled">不可批准</button>
+                    {% elif not log.审批人 %}
+                        <a href="/approve_detail/{{ loop.index0 }}" class="btn-approve">查看详情并审批</a>
+                    {% else %}
+                        <button class="btn-disabled">已审批</button>
+                    {% endif %}
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    <script>
+        // 状态+设备编号 双重筛选
+        function filterTable() {
+            const statusFilter = document.getElementById("statusFilter").value;
+            const eqFilter = document.getElementById("eqFilter").value.trim().toUpperCase();
+            const rows = document.querySelectorAll(".log-row");
+
+            rows.forEach(row => {
+                const rowStatus = row.getAttribute("data-status");
+                const rowEqId = row.getAttribute("data-eqid") || "";
+
+                const statusMatch = (statusFilter === "all") || (rowStatus === statusFilter);
+                const eqMatch = eqFilter === "" || rowEqId.toUpperCase().includes(eqFilter);
+                
+                row.style.display = (statusMatch && eqMatch) ? "" : "none";
+            });
+        }
+
+        // ===================== 设备编号联想功能 =====================
+        const equipmentData = {
+            ids: {{ eq_id_to_name.keys()|list|tojson }},
+        };
+
+        // 联想提示
+        function filterEqSuggestions() {
+            const input = document.getElementById('eqFilter');
+            const suggestions = document.getElementById('eqSuggestions');
+            const query = input.value.trim().toUpperCase();
+
+            suggestions.innerHTML = '';
+            if (!query) {
+                suggestions.classList.add('hide');
+                return;
+            }
+
+            const filteredIds = equipmentData.ids.filter(id => id.toUpperCase().includes(query));
+            if (filteredIds.length > 0) {
+                filteredIds.forEach(id => {
+                    const item = document.createElement('div');
+                    item.className = 'suggestion-item';
+                    item.textContent = id;
+                    item.onclick = () => { selectEqId(id); };
+                    suggestions.appendChild(item);
+                });
+                suggestions.classList.remove('hide');
+            } else {
+                suggestions.classList.add('hide');
+            }
+        }
+
+        // 选择设备编号
+        function selectEqId(equipmentId) {
+            const input = document.getElementById('eqFilter');
+            const suggestions = document.getElementById('eqSuggestions');
+            input.value = equipmentId;
+            filterTable();
+            suggestions.classList.add('hide');
+        }
+
+        // 点击外部关闭联想
+        document.addEventListener('click', function(e) {
+            const suggestions = document.getElementById('eqSuggestions');
+            if (!suggestions.contains(e.target) && e.target.id !== 'eqFilter') {
+                suggestions.classList.add('hide');
+            }
+        });
+
+        // 输入触发联想
+        document.getElementById('eqFilter').addEventListener('input', filterEqSuggestions);
+    </script>
+
+</body>
+</html>

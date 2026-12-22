@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>设备状态管理 | 设备状态管理平台</title>
+    <style>
+        * {
+            font-family: "Microsoft YaHei", sans-serif;
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+        body {
+            max-width: 800px;
+            margin: 40px auto;
+            padding: 20px;
+        }
+        h1 {
+            margin-bottom: 20px;
+            font-size: 24px;
+            color: #333;
+        }
+        .user-bar {
+            text-align: right;
+            margin-bottom: 20px;
+            padding: 10px;
+            background-color: #f8f9fa;
+            border-radius: 4px;
+            white-space: nowrap;
+        }
+        .user-bar a {
+            margin-left: 10px;
+            text-decoration: none;
+            padding: 4px 8px;
+            border-radius: 4px;
+            display: inline-block; /* 追加：Firefox表示崩れ修正 */
+            vertical-align: middle; /* 追加：垂直位置を揃える */
+        }
+        .approve-btn {
+            background-color: #28a745;
+            color: white !important;
+        }
+        .logout-btn {
+            background-color: #dc3545;
+            color: white !important;
+        }
+        .admin-btn {
+            background-color: #007bff;
+            color: white !important;
+        }
+        .form-group {
+            margin-bottom: 15px;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: bold;
+            color: #333;
+        }
+        input, select, textarea {
+            width: 100%;
+            max-width: 600px;
+            padding: 8px;
+            border: 1px solid #ccc;
+            border-radius: 4px;
+            font-size: 14px;
+        }
+        .suggestions {
+            position: absolute;
+            background: white;
+            border: 1px solid #ccc;
+            max-width: 600px;
+            max-height: 200px;
+            overflow-y: auto;
+            z-index: 100;
+        }
+        .suggestion-item {
+            padding: 8px;
+            cursor: pointer;
+        }
+        .suggestion-item:hover {
+            background-color: #f0f0f0;
+        }
+        .hide {
+            display: none !important;
+        }
+        .file-list {
+            margin-top: 8px;
+            padding: 8px;
+            background-color: #f9f9f9;
+            border-radius: 4px;
+        }
+        .file-item {
+            margin: 4px 0;
+            font-size: 13px;
+        }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 14px;
+            margin-right: 10px;
+        }
+        .btn-new {
+            background-color: #007bff;
+            color: white;
+        }
+        .btn-close {
+            background-color: #ffc107;
+            color: #333;
+        }
+        .clear-btn {
+            margin-top: 8px;
+            padding: 5px 10px;
+            background-color: #6c757d;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 12px;
+        }
+        .prev-files-note {
+            margin-top: 8px;
+            font-size: 12px;
+            color: #666;
+        }
+        .form-container {
+            border: 1px solid #eee;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        .pwd-btn {
+        background-color: #17a2b8;
+        color: white !important;
+        }
+    </style>
+</head>
+<body>
+    <h1>设备状态管理</h1>
+
+    <div class="user-bar">
+    当前登录：{{ current_user }}（{{ ROLE_MAP.get(current_role, '未分配角色') }}）
+    {% if has_approve_permission %}
+        <a href="/approve_list" class="approve-btn">📋 状态记录审批</a>
+    {% endif %}
+    {% if is_sys_admin %}
+        <a href="/user_manage" class="admin-btn">👥 用户管理</a>
+    {% endif %}
+    <!-- 【新增】未完了设备列表按钮（仅有权限关闭状态的用户显示） -->
+    {% if can_close_status and current_role != 'eq_user' %}
+        <a href="/unfinished_list" class="admin-btn">📜 未完了设备列表</a>
+    {% endif %}
+    <a href="/change_pwd" class="pwd-btn">🔑 修改密码</a>
+    <a href="/logout" class="logout-btn">🚪 退出登录</a>
+</div>
+
+    <div class="form-container">
+        <form action="/confirm" method="post" enctype="multipart/form-data" onsubmit="return validateForm()">
+            <input type="hidden" id="form_mode" name="form_mode" value="new">
+
+            <div class="form-group">
+                <label>设备编号 <span style="color:red;">*</span>：</label>
+                <input
+                    type="text"
+                    id="equipment_id"
+                    name="equipment_id"
+                    autocomplete="off"
+                    oninput="filterSuggestions()"
+                    value="{{ form_data.equipment_id or '' }}"
+                    required
+                >
+                <div id="suggestions" class="suggestions hide"></div>
+            </div>
+
+            <div class="form-group">
+                <label>设备名称：</label>
+                <input type="text" id="equipment_name" readonly value="{{ form_data.equipment_name or '' }}">
+            </div>
+
+            <div class="form-group">
+                <label>设备状态 <span style="color:red;">*</span>：</label>
+                <select id="status_select" name="status" required>
+                    <option value="">-- 请选择状态 --</option>
+                    {% for status in status_options %}
+                        {% if not is_eq_user or status in EQ_USER_ALLOW_STATUS %}
+                            <option value="{{ status }}" {% if form_data.status == status %}selected{% endif %}>{{ status }}</option>
+                        {% endif %}
+                    {% endfor %}
+                </select>
+            </div>
+
+            <div id="startDetailGroup">
+                <div class="form-group">
+                    <label>开始时情况：</label>
+                    <textarea id="start_detail" name="start_detail" rows="4" placeholder="请输入状态开始时的情况">{{ form_data.start_detail or '' }}</textarea>
+                </div>
+            </div>
+
+            <!-- ✅ 追加：開始時情報表示エリア（状態終了時のみ表示） -->
+            <div id="startInfoArea" class="hide" style="margin:15px 0; padding:10px; background:#f8f9fa; border-radius:4px;">
+                <label style="font-weight:bold; color:#007bff;">📌 开始时信息（确认用）</label>
+                <div class="form-group">
+                    <label>开始时情况：</label>
+                    <div id="showStartDetail" style="padding:8px; background:white; border:1px solid #ccc; border-radius:4px; min-height:60px; white-space:pre-wrap;"></div>
+                </div>
+                <div class="form-group">
+                    <label>开始时附件：</label>
+                    <div id="showStartAttach" style="padding:8px; background:white; border:1px solid #ccc; border-radius:4px; min-height:40px; white-space:pre-wrap;"></div>
+                </div>
+            </div>
+
+            <div id="endDetailGroup" class="hide">
+                <div class="form-group">
+                    <label>结束时情况：</label>
+                    <textarea id="end_detail" name="end_detail" rows="5" placeholder="请输入状态结束时的情况">{{ form_data.end_detail or '' }}</textarea>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>附件（可选）：</label>
+                <input type="file" name="attachments" multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx" id="fileInput">
+
+                {% if file_names and file_names|length > 0 %}
+                <div class="prev-files-note">
+                    上次选择的文件：
+                    {% for file in file_names %}
+                        {{ file }}{% if not loop.last %}, {% endif %}
+                    {% endfor %}
+                    <br>※ 需重新选择文件
+                </div>
+                {% endif %}
+
+                <div id="fileList" class="file-list hide"></div>
+                <button type="button" class="clear-btn hide" id="clearFilesBtn" onclick="clearFileSelection()">清空已选文件</button>
+                <small>支持：PDF、图片、Word、Excel</small>
+            </div>
+
+            <div id="newStatusBtnGroup" style="margin-top: 20px;">
+                <button type="submit" class="btn btn-new" id="submitNewBtn">提交新状态</button>
+            </div>
+            <div id="closeStatusBtnGroup" style="margin-top: 20px; display: none;" {% if not can_close_status %}class="hide"{% endif %}>
+                <button type="submit" class="btn btn-close" id="submitCloseBtn">提交状态结束</button>
+            </div>
+        </form>
+    </div>
+
+    <script>
+        const equipmentData = {
+            ids: {{ equipment_ids|tojson }},
+            names: {{ eq_id_to_name|tojson }},
+            unfinishedMap: {{ eq_unfinished_map|tojson }},
+            unfinishedStatus: {{ eq_unfinished_status|tojson }},
+            startDetail: {{ eq_start_detail|tojson }},
+            startAttach: {{ eq_start_attach|tojson }}
+        };
+        const isEqUser = {{ is_eq_user|tojson }};
+        const eqUserAllowStatus = {{ EQ_USER_ALLOW_STATUS|tojson }};
+        const canCloseStatus = {{ can_close_status|tojson }};
+
+        // 設備番号联想
+        function filterSuggestions() {
+            const input = document.getElementById('equipment_id');
+            const suggestions = document.getElementById('suggestions');
+            const query = input.value.trim().toUpperCase().replace('Q', '');
+            
+            suggestions.innerHTML = '';
+            if (!query) {
+                suggestions.classList.add('hide');
+                return;
+            }
+            const filteredIds = equipmentData.ids.filter(id => id.includes(query));
+            if (filteredIds.length > 0) {
+                filteredIds.forEach(id => {
+                    const item = document.createElement('div');
+                    item.className = 'suggestion-item';
+                    item.textContent = `${id} - ${equipmentData.names[id] || '未知设备'}`;
+                    item.onclick = () => { selectEquipment(id); };
+                    suggestions.appendChild(item);
+                });
+                suggestions.classList.remove('hide');
+            } else {
+                suggestions.classList.add('hide');
+            }
+        }
+
+        // 設備選択
+        function selectEquipment(equipmentId) {
+            const input = document.getElementById('equipment_id');
+            const nameInput = document.getElementById('equipment_name');
+            const statusSelect = document.getElementById('status_select');
+            const suggestions = document.getElementById('suggestions');
+            const closeBtnGroup = document.getElementById('closeStatusBtnGroup');
+            
+            input.value = equipmentId;
+            nameInput.value = equipmentData.names[equipmentId] || '未知设备'; // 設備名を填充
+            suggestions.classList.add('hide');
+            checkUnfinishedStatus(equipmentId); // 未完了状態をチェック
+
+            const unfinishedStatus = equipmentData.unfinishedStatus[equipmentId];
+            if (unfinishedStatus) {
+                for (let i = 0; i < statusSelect.options.length; i++) {
+                    if (statusSelect.options[i].value === unfinishedStatus) {
+                        statusSelect.selectedIndex = i;
+                        break;
+                    }
+                }
+            }
+            if (!canCloseStatus) {
+                closeBtnGroup.style.display = 'none';
+                closeBtnGroup.classList.add('hide');
+            }
+        }
+
+        // 未終了チェック + 設備使用者の場合、番号欄をクリア
+        function checkUnfinishedStatus(equipmentId) {
+            const hasUnfinished = equipmentData.unfinishedMap[equipmentId];
+            const newBtnGroup = document.getElementById('newStatusBtnGroup');
+            const closeBtnGroup = document.getElementById('closeStatusBtnGroup');
+            const startDetailGroup = document.getElementById('startDetailGroup');
+            const endDetailGroup = document.getElementById('endDetailGroup');
+            const formModeInput = document.getElementById('form_mode');
+            const eqIdInput = document.getElementById('equipment_id');
+            const eqNameInput = document.getElementById('equipment_name');
+            
+            if (!canCloseStatus) {
+                newBtnGroup.style.display = 'block';
+                closeBtnGroup.style.display = 'none';
+                startDetailGroup.classList.remove('hide');
+                endDetailGroup.classList.add('hide');
+                formModeInput.value = 'new';
+                
+                // 設備使用者が未終了設備を選択した場合、番号をクリア
+                if (hasUnfinished && isEqUser) {
+                    alert('该设备状态未结束，无法操作！');
+                    eqIdInput.value = '';
+                    eqNameInput.value = '';
+                    return;
+                }
+                return;
+            }
+
+            if (hasUnfinished) {
+                newBtnGroup.style.display = 'none';
+                closeBtnGroup.style.display = 'block';
+                startDetailGroup.classList.add('hide');
+                endDetailGroup.classList.remove('hide');
+                formModeInput.value = 'close';
+            } else {
+                newBtnGroup.style.display = 'block';
+                closeBtnGroup.style.display = 'none';
+                startDetailGroup.classList.remove('hide');
+                endDetailGroup.classList.add('hide');
+                formModeInput.value = 'new';
+            }
+
+            // ✅ 追加：開始情報を表示
+            const startInfoArea = document.getElementById('startInfoArea');
+            const showStartDetail = document.getElementById('showStartDetail');
+            const showStartAttach = document.getElementById('showStartAttach');
+
+            if (hasUnfinished && canCloseStatus) {
+                startInfoArea.classList.remove('hide');
+                showStartDetail.textContent = equipmentData.startDetail[equipmentId] || '无';
+                // 【修正】添付ファイルをクリック可能なリンクに変換
+                const attachStr = equipmentData.startAttach[equipmentId] || '';
+                if(attachStr.trim() === ''){
+                    showStartAttach.innerHTML = '无';
+                } else {
+                    // 改行でファイル名を分割してリンク生成
+                    const files = attachStr.split('\n');
+                    let linkHtml = '';
+                    files.forEach(file => {
+                        if(file.trim() !== ''){
+                            // 设备编号のフォルダ配下のファイルリンクを作成
+                            linkHtml += `<a href="/attachments/${equipmentId}/${encodeURIComponent(file)}" target="_blank" style="color:#007bff; margin:0 5px;">${file}</a><br>`;
+                        }
+                    });
+                    showStartAttach.innerHTML = linkHtml;
+                }
+            } else {
+                startInfoArea.classList.add('hide');
+                showStartDetail.textContent = '';
+                showStartAttach.textContent = '';
+            }
+        }
+
+        // 状態終了時の必須入力チェック
+        function validateForm() {
+            const formMode = document.getElementById('form_mode').value;
+            const endDetail = document.getElementById('end_detail').value.trim();
+            
+            // 終了モード + 状況空欄の場合、エラー
+            if (formMode === 'close' && endDetail === '') {
+                alert('请务必填写结束时情况！');
+                return false;
+            }
+            return true;
+        }
+
+        // ファイル選択プレビュー
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const fileList = document.getElementById('fileList');
+            const clearBtn = document.getElementById('clearFilesBtn');
+            const files = e.target.files;
+            if (files.length > 0) {
+                fileList.innerHTML = '';
+                for (let i = 0; i < files.length; i++) {
+                    const fileItem = document.createElement('div');
+                    fileItem.className = 'file-item';
+                    fileItem.textContent = `${files[i].name} (${formatFileSize(files[i].size)})`;
+                    fileList.appendChild(fileItem);
+                }
+                fileList.classList.remove('hide');
+                clearBtn.classList.remove('hide');
+            } else {
+                fileList.classList.add('hide');
+                clearBtn.classList.add('hide');
+            }
+        });
+
+        // ファイルクリア
+        function clearFileSelection() {
+            const fileInput = document.getElementById('fileInput');
+            const fileList = document.getElementById('fileList');
+            const clearBtn = document.getElementById('clearFilesBtn');
+            fileInput.value = '';
+            fileList.innerHTML = '';
+            fileList.classList.add('hide');
+            clearBtn.classList.add('hide');
+        }
+
+        // ファイルサイズフォーマット
+        function formatFileSize(bytes) {
+            if (bytes < 1024) return bytes + ' B';
+            else if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+            else return (bytes / 1048576).toFixed(1) + ' MB';
+        }
+
+        // ページ初期化
+        window.onload = function() {
+            // 【修正】URLクエリパラメータから設備番号を取得して自動填充
+            const urlParams = new URLSearchParams(window.location.search);
+            const eqId = urlParams.get('eq_id');
+            if (eqId) {
+                selectEquipment(eqId); // 既存の設備選択関数を実行
+            }
+
+            const equipmentId = document.getElementById('equipment_id').value;
+            const closeBtnGroup = document.getElementById('closeStatusBtnGroup');
+            if (!canCloseStatus) {
+                closeBtnGroup.style.display = 'none';
+                closeBtnGroup.classList.add('hide');
+            }
+            if (equipmentId) checkUnfinishedStatus(equipmentId);
+
+            document.addEventListener('click', function(e) {
+                const suggestions = document.getElementById('suggestions');
+                if (!suggestions.contains(e.target) && e.target.id !== 'equipment_id') {
+                    suggestions.classList.add('hide');
+                }
+            });
+        };
+    </script>
+</body>
+</html>

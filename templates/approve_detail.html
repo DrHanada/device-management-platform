@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>审批详情确认 | 设备状态管理平台</title>
+    <style>
+        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
+        body { max-width: 800px; margin: 40px auto; padding: 20px; }
+        h1 { font-size: 24px; margin-bottom: 20px; color: #333; }
+        .user-info { text-align: right; margin-bottom: 15px; }
+        .link { color: #007bff; text-decoration: none; margin-left: 10px; }
+        .detail-card { border: 1px solid #eee; padding: 25px; border-radius: 8px; margin-bottom: 30px; }
+        .form-group { margin-bottom: 18px; }
+        label { display: inline-block; width: 140px; font-weight: bold; color: #333; }
+        .value { display: inline-block; word-wrap: break-word; color: #555; }
+        .attach-link { color: #007bff; margin: 0 5px; text-decoration: underline; }
+        .btn-group { text-align: center; margin-top: 20px; }
+        .btn { padding: 10px 30px; margin: 0 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
+        .btn-ok { background-color: #28a745; color: white; }
+        .btn-back { background-color: #6c757d; color: white; }
+        .flash-msg { padding: 10px; margin-bottom: 20px; border-radius: 4px; }
+    </style>
+</head>
+<body>
+    <h1>设备状态审批详情确认</h1>
+    <div class="user-info">
+        当前用户：{{ current_user }}（{{ ROLE_MAP.get(current_role) }}）
+        <a href="/approve_list" class="link">返回审批列表</a>
+    </div>
+
+    <div class="detail-card">
+        <div class="form-group">
+            <label>设备编号：</label>
+            <span class="value">{{ log_data.设备编号 }}</span>
+        </div>
+        <div class="form-group">
+            <label>设备名称：</label>
+            <span class="value">{{ eq_name }}</span>
+        </div>
+        <div class="form-group">
+            <label>设备状态：</label>
+            <span class="value">{{ log_data.设备状态 }}</span>
+        </div>
+        <div class="form-group">
+            <label>状态开始时间：</label>
+            <span class="value">{{ log_data.状态开始时间 }}</span>
+        </div>
+        <div class="form-group">
+            <label>开始时情况：</label>
+            <span class="value">{{ log_data.开始时状况 or '无' }}</span>
+        </div>
+        <div class="form-group">
+            <label>开始操作人：</label>
+            <span class="value">{{ log_data.开始时操作人 }}</span>
+        </div>
+        <div class="form-group">
+            <label>开始时附件：</label>
+            <span class="value">
+                {% if log_data.开始时附件 %}
+                    {% for file in log_data.开始时附件.split('\n') %}
+                        {% if file.strip() %}
+                            <a href="/attachments/{{ log_data.设备编号 }}/{{ file.strip() }}" target="_blank" class="attach-link">{{ file.strip() }}</a>
+                        {% endif %}
+                    {% endfor %}
+                {% else %}
+                    无
+                {% endif %}
+            </span>
+        </div>
+        <div class="form-group">
+            <label>状态结束时间：</label>
+            <span class="value">{{ log_data.状态结束时间 or '未结束' }}</span>
+        </div>
+        <div class="form-group">
+            <label>结束时情况：</label>
+            <span class="value">{{ log_data.结束时状况 or '无' }}</span>
+        </div>
+        <div class="form-group">
+            <label>结束操作人：</label>
+            <span class="value">{{ log_data.结束时操作人 or '无' }}</span>
+        </div>
+        <div class="form-group">
+            <label>结束时附件：</label>
+            <span class="value">
+                {% if log_data.结束时附件 %}
+                    {% for file in log_data.结束时附件.split('\n') %}
+                        {% if file.strip() %}
+                            <a href="/attachments/{{ log_data.设备编号 }}/{{ file.strip() }}" target="_blank" class="attach-link">{{ file.strip() }}</a>
+                        {% endif %}
+                    {% endfor %}
+                {% else %}
+                    无
+                {% endif %}
+            </span>
+        </div>
+        <div class="form-group">
+            <label>审批状态：</label>
+            <span class="value">{{ '待审批' if not log_data.审批人 else '已审批' }}</span>
+        </div>
+    </div>
+
+    <div class="btn-group">
+        <a href="/approve/{{ row_index }}" class="btn btn-ok" onclick="return confirm('确定审批该记录吗？')">确认审批</a>
+        <a href="/approve_list" class="btn btn-back">返回列表</a>
+    </div>
+</body>
+</html>
