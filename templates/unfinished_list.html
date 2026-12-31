@@ -2,95 +2,90 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>未完了设备列表 | 设备状态管理平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>未完成设备列表 | 设备状态管理系统</title>
     <style>
-        * {
-            font-family: "Microsoft YaHei", sans-serif;
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
         body {
-            max-width: 1000px;
-            margin: 40px auto;
-            padding: 20px;
+            font-family: "Microsoft YaHei", "微软雅黑", "Yu Gothic", sans-serif;
+            background: #eef2f7; color: #22303f; padding: 18px;
         }
-        h1 {
-            margin-bottom: 20px;
-            font-size: 24px;
-            color: #333;
+        .wrap { max-width: 1040px; margin: 0 auto; }
+        .top-bar {
+            display: flex; justify-content: space-between; align-items: center;
+            background: #1f3b57; color: #fff; border-radius: 10px;
+            padding: 14px 20px; margin-bottom: 16px;
         }
-        .user-bar {
-            text-align: right;
-            margin-bottom: 20px;
-            padding: 10px;
-            background-color: #f8f9fa;
-            border-radius: 4px;
+        .top-bar h1 { font-size: 18px; font-weight: 600; }
+        .top-bar .sub { font-size: 11px; color: #a9c1d8; margin-top: 2px; }
+        .user-bar { font-size: 13px; white-space: nowrap; }
+        .user-bar .who { color: #dbe8f4; margin-right: 10px; }
+        .user-bar a, .user-bar button {
+            display: inline-block; vertical-align: middle;
+            font-size: 13px; color: #fff; text-decoration: none;
+            background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28);
+            border-radius: 5px; padding: 6px 12px; margin-left: 6px; cursor: pointer;
+            font-family: inherit; line-height: 1.2;
         }
-        .user-bar a {
-            margin-left: 10px;
-            text-decoration: none;
-            padding: 4px 8px;
-            border-radius: 4px;
+        .user-bar a:hover, .user-bar button:hover { background: rgba(255,255,255,0.26); }
+        .user-bar form { display: inline; margin: 0; }
+        .card { background: #fff; border-radius: 10px; padding: 20px 22px;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
+        h2 { font-size: 15px; color: #1f3b57; margin-bottom: 14px;
+             border-left: 4px solid #2f6ea5; padding-left: 9px; }
+        .count { font-size: 12px; color: #7c8b9b; margin-bottom: 12px; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        th, td { border-bottom: 1px solid #e6ecf3; padding: 10px 8px; text-align: left; }
+        th { background: #f5f9fc; color: #35506b; font-weight: 600; white-space: nowrap; }
+        tr:hover td { background: #fafcfe; }
+        .status {
+            display: inline-block; font-size: 12px; padding: 2px 9px; border-radius: 10px;
+            background: #fdecea; color: #b3261e;
         }
-        .back-btn {
-            background-color: #007bff;
-            color: white !important;
+        a.pick {
+            display: inline-block; font-size: 12px; padding: 6px 14px; border-radius: 5px;
+            background: #2f6ea5; color: #fff; text-decoration: none;
         }
-        .logout-btn {
-            background-color: #dc3545;
-            color: white !important;
-        }
-        .pwd-btn {
-            background-color: #17a2b8;
-            color: white !important;
-        }
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-        }
-        th, td {
-            border: 1px solid #ccc;
-            padding: 10px;
-            text-align: center;
-        }
-        th {
-            background-color: #f8f9fa;
-            font-weight: bold;
-        }
-        tr:hover {
-            background-color: #f5f5f5;
-        }
-        .select-btn {
-            padding: 5px 10px;
-            background-color: #28a745;
-            color: white;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            text-decoration: none;
-            font-size: 12px;
-        }
-        .empty-note {
-            margin-top: 20px;
-            text-align: center;
-            color: #666;
-            font-size: 14px;
-        }
+        a.pick:hover { background: #255a86; }
+        .empty { font-size: 13px; color: #7c8b9b; padding: 26px 0; text-align: center; }
+        .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
+                 border-radius: 7px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px; }
     </style>
 </head>
 <body>
-    <h1>未完了设备列表</h1>
-
-    <div class="user-bar">
-        当前登录：{{ current_user }}（{{ ROLE_MAP.get(current_role, '未分配角色') }}）
-        <a href="/" class="back-btn">⬅️ 返回主页面</a>
-        <a href="/change_pwd" class="pwd-btn">🔑 修改密码</a>
-        <a href="/logout" class="logout-btn">🚪 退出登录</a>
+<div class="wrap">
+    <div class="top-bar">
+        <div>
+            <h1>未完成设备列表</h1>
+            <div class="sub">Device Management Platform</div>
+        </div>
+        <div class="user-bar">
+            <span class="who">{{ current_user }}（{{ ROLE_MAP.get(current_role, current_role) }}）</span>
+            <a href="{{ url_for('index') }}">设备状态登记</a>
+            {% if has_approve_permission %}
+            <a href="{{ url_for('approve_list') }}">审批列表</a>
+            {% endif %}
+            <a href="{{ url_for('change_pwd') }}">修改密码</a>
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">退出登录</button>
+            </form>
+        </div>
     </div>
 
-    {% if unfinished_equipment|length > 0 %}
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for msg in messages %}
+            <div class="flash">{{ msg }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <div class="card">
+        <h2>当前处于未完成状态的设备</h2>
+        <p class="count">共 {{ unfinished_equipment | length }} 台</p>
+
+        {% if unfinished_equipment %}
         <table>
             <thead>
                 <tr>
@@ -98,43 +93,33 @@
                     <th>设备名称</th>
                     <th>当前状态</th>
                     <th>状态开始时间</th>
-                    <th>开始操作人</th>
+                    <th>开始时操作人</th>
                     <th>操作</th>
                 </tr>
             </thead>
             <tbody>
-                {% for eq in unfinished_equipment %}
-                    <tr>
-                        <td>{{ eq.equipment_id }}</td>
-                        <td>{{ eq.equipment_name }}</td>
-                        <td>{{ eq.status }}</td>
-                        <td>{{ eq.start_time }}</td>
-                        <td>{{ eq.start_operator }}</td>
-                        <td>
-                            {% if current_role != "eq_user" %}
-                                <a href="{{ url_for('index', eq_id=eq.equipment_id) }}" class="select-btn">选择该设备</a>
-                            {% else %}
-                                <span style="color:#999; font-size:12px;">无操作权限</span>
-                            {% endif %}
-                        </td>
-                    </tr>
+                {% for item in unfinished_equipment %}
+                <tr>
+                    <td>{{ item.equipment_id }}</td>
+                    <td>{{ item.equipment_name }}</td>
+                    <td><span class="status">{{ item.status }}</span></td>
+                    <td>{{ item.start_time }}</td>
+                    <td>{{ item.start_operator }}</td>
+                    <td>
+                        {% if can_close_status and current_role != 'eq_user' %}
+                        <a class="pick" href="{{ url_for('index') }}?eq_id={{ item.equipment_id | urlencode }}">选择该设备</a>
+                        {% else %}
+                        -
+                        {% endif %}
+                    </td>
+                </tr>
                 {% endfor %}
             </tbody>
         </table>
-    {% else %}
-        <div class="empty-note">暂无未完了状态的设备</div>
-    {% endif %}
-
-    <script>
-        // 页面加载时，检查URL参数并自动填充设备编号（主页面への連携）
-        window.onload = function() {
-            const urlParams = new URLSearchParams(window.location.search);
-            const eqId = urlParams.get('eq_id');
-            if (eqId) {
-                // 跳转到主页面并传递设备编号
-                window.location.href = `/#eq_id=${eqId}`;
-            }
-        };
-    </script>
+        {% else %}
+        <div class="empty">当前没有未完成状态的设备。</div>
+        {% endif %}
+    </div>
+</div>
 </body>
 </html>

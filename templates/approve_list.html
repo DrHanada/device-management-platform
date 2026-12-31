@@ -2,238 +2,194 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>状态审批 | 生产设备状态管理平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>审批列表 | 设备状态管理系统</title>
     <style>
-        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
-        body { max-width: 1200px; margin: 40px auto; padding: 20px; }
-        h1 { margin-bottom: 20px; font-size: 24px; }
-        .user-info { text-align: right; margin-bottom: 15px; }
-        .filter-bar {
-            margin: 20px 0;
-            padding: 10px;
-            background-color: #f8f9fa;
-            border-radius: 4px;
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            position: relative; /* 修复联想框定位 */
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: "Microsoft YaHei", "微软雅黑", "Yu Gothic", sans-serif;
+            background: #eef2f7; color: #22303f; padding: 18px;
         }
-        .filter-bar select, .filter-bar input {
-            padding: 6px 12px;
-            border-radius: 4px;
-            border: 1px solid #ccc;
+        .wrap { max-width: 1200px; margin: 0 auto; }
+        .top-bar {
+            display: flex; justify-content: space-between; align-items: center;
+            background: #1f3b57; color: #fff; border-radius: 10px;
+            padding: 14px 20px; margin-bottom: 16px;
         }
-        .link { color: #007bff; text-decoration: none; margin-left: 10px; }
-        .logout { color: #dc3545; }
-        .flash-msg { padding: 10px; margin-bottom: 20px; border-radius: 4px; }
-        .success { background-color: #d4edda; color: #155724; }
-        .error { background-color: #f8f9fa; color: #721c24; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-        th, td { padding: 10px; text-align: center; border: 1px solid #ddd; }
-        th { background-color: #f8f9fa; font-weight: bold; }
-        .status-unfinish { background-color: #f8f9fa; color: #6c757d; }
-        .status-wait { background-color: #fff3cd; color: #85640d; }
-        .status-done { background-color: #d4edda; color: #155724; }
-        .btn-approve { padding: 5px 15px; background-color: #28a745; color: white; border: none; border-radius: 4px; cursor: pointer; }
-        .btn-disabled { background-color: #ccc; cursor: not-allowed; padding: 5px 15px; border: none; border-radius: 4px; color: #333; }
-        .tip { color: #666; font-size: 14px; margin-bottom: 15px; }
-        /* 设备编号联想样式 */
-        .suggestions {
-            position: absolute;
-            background: white;
-            border: 1px solid #ccc;
-            width: 200px;
-            max-height: 200px;
-            overflow-y: auto;
-            z-index: 100;
-            top: 40px;
-            left: 280px;
+        .top-bar h1 { font-size: 18px; font-weight: 600; }
+        .top-bar .sub { font-size: 11px; color: #a9c1d8; margin-top: 2px; }
+        .user-bar { font-size: 13px; white-space: nowrap; }
+        .user-bar .who { color: #dbe8f4; margin-right: 10px; }
+        .user-bar a, .user-bar button {
+            display: inline-block; vertical-align: middle;
+            font-size: 13px; color: #fff; text-decoration: none;
+            background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28);
+            border-radius: 5px; padding: 6px 12px; margin-left: 6px; cursor: pointer;
+            font-family: inherit; line-height: 1.2;
         }
-        .suggestion-item {
-            padding: 6px 12px;
-            cursor: pointer;
+        .user-bar a:hover, .user-bar button:hover { background: rgba(255,255,255,0.26); }
+        .user-bar form { display: inline; margin: 0; }
+        .card { background: #fff; border-radius: 10px; padding: 20px 22px;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
+        h2 { font-size: 15px; color: #1f3b57; margin-bottom: 14px;
+             border-left: 4px solid #2f6ea5; padding-left: 9px; }
+        .filter { margin-bottom: 14px; display: flex; gap: 10px; align-items: center; }
+        .filter label { font-size: 13px; color: #40536b; }
+        .filter input[type="text"] {
+            width: 220px; padding: 8px 11px; font-size: 13px; font-family: inherit;
+            border: 1px solid #c9d6e3; border-radius: 6px;
         }
-        .suggestion-item:hover {
-            background-color: #f0f0f0;
+        .filter input[type="text"]:focus {
+            outline: none; border-color: #2f6ea5; box-shadow: 0 0 0 2px rgba(47,110,165,0.15);
         }
-        .hide {
-            display: none !important;
+        .filter button {
+            padding: 8px 16px; font-size: 13px; border-radius: 6px; border: none;
+            background: #2f6ea5; color: #fff; cursor: pointer; font-family: inherit;
         }
+        .table-scroll { overflow-x: auto; }
+        table { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 980px; }
+        th, td { border-bottom: 1px solid #e6ecf3; padding: 9px 8px; text-align: left; vertical-align: top; }
+        th { background: #f5f9fc; color: #35506b; font-weight: 600; white-space: nowrap; }
+        tr:hover td { background: #fafcfe; }
+        .badge-ok { font-size: 11px; background: #e8f5e9; color: #2e7d32; padding: 2px 8px; border-radius: 10px; }
+        .badge-wait { font-size: 11px; background: #fff4e0; color: #96591a; padding: 2px 8px; border-radius: 10px; }
+        .ops { white-space: nowrap; }
+        .ops a, .ops button {
+            font-size: 12px; padding: 5px 12px; border-radius: 5px; cursor: pointer;
+            font-family: inherit; text-decoration: none; display: inline-block; margin-right: 4px;
+            border: 1px solid #cfdce8; background: #f0f4f8; color: #35506b;
+        }
+        .ops a:hover { background: #e2ebf4; }
+        .ops button { background: #2f6ea5; color: #fff; border-color: #2f6ea5; }
+        .ops button:hover { background: #255a86; }
+        .ops form { display: inline; margin: 0; }
+        .empty { font-size: 13px; color: #7c8b9b; padding: 26px 0; text-align: center; }
+        .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
+                 border-radius: 7px; padding: 10px 14px; font-size: 13px; margin-bottom: 14px; }
+        .flash.ok { background: #e8f5e9; color: #1f6b32; border-color: #b9dfc2; }
     </style>
 </head>
 <body>
-    <h1>设备状态记录审批管理</h1>
-    <div class="user-info">
-        当前用户：{{ current_user }}（{{ ROLE_MAP.get(current_role) }}）
-        <a href="/" class="link">返回设备管理</a>
-        <a href="/logout" class="link logout">退出登录</a>
+<div class="wrap">
+    <div class="top-bar">
+        <div>
+            <h1>审批列表</h1>
+            <div class="sub">Device Management Platform</div>
+        </div>
+        <div class="user-bar">
+            <span class="who">{{ current_user }}（{{ ROLE_MAP.get(current_role, current_role) }}）</span>
+            <a href="{{ url_for('index') }}">设备状态登记</a>
+            <a href="{{ url_for('unfinished_list') }}">未完成设备</a>
+            <a href="{{ url_for('change_pwd') }}">修改密码</a>
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">退出登录</button>
+            </form>
+        </div>
     </div>
-
-    <!-- 筛选栏：整合状态+设备编号 -->
-    <div class="filter-bar">
-        <span>显示切换：</span>
-        <select id="statusFilter" onchange="filterTable()">
-            <option value="all">全部记录</option>
-            <option value="unfinish">未结束</option>
-            <option value="wait">待审批</option>
-        </select>
-
-        <!-- 设备编号输入框（修复：放入筛选栏内） -->
-        <span>设备编号：</span>
-        <input
-            type="text"
-            id="eqFilter"
-            placeholder="输入设备编号筛选"
-            oninput="filterTable()"
-            autocomplete="off"
-        >
-        <!-- 联想提示框 -->
-        <div id="eqSuggestions" class="suggestions hide"></div>
-    </div>
-
-    <div class="tip">⚠️ 操作规则：未结束→不可批准 / 待审批→可批准 / 已审批→完成</div>
 
     {% with messages = get_flashed_messages() %}
         {% if messages %}
             {% for msg in messages %}
-            <div class="flash-msg {{ 'success' if '成功' in msg else 'error' }}">
-                {{ msg }}
-            </div>
+            <div class="flash">{{ msg }}</div>
             {% endfor %}
         {% endif %}
     {% endwith %}
 
-    <table id="approveTable">
-        <thead>
-            <tr>
-                <th>序号</th>
-                <th>设备编号</th>
-                <th>设备名称</th>
-                <th>设备状态</th>
-                <th>开始时间</th>
-                <th>结束时间</th>
-                <th>操作人</th>
-                <th>批准状态</th>
-                <th>审批人</th>
-                <th>审批时间</th>
-                <th>操作</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for log in logs %}
-            <!-- 修复：添加 data-eqid 属性，筛选必备 -->
-            <tr class="log-row" 
-                data-status="{{ 'unfinish' if log.状态结束时间 == '' else ('wait' if not log.审批人 else 'done') }}"
-                data-eqid="{{ log.设备编号 }}">
-                <td>{{ loop.index0 + 1 }}</td>
-                <td>{{ log.设备编号 }}</td>
-                <td>{{ eq_id_to_name.get(log.设备编号, '未知设备') }}</td>
-                <td>{{ log.设备状态 }}</td>
-                <td>{{ log.状态开始时间 }}</td>
-                <td>{{ log.状态结束时间 or '未结束' }}</td>
-                <td>{{ log.开始时操作人 }} / {{ log.结束时操作人 }}</td>
-                
-                <td class="
-                    {% if log.状态结束时间 == '' %}status-unfinish
-                    {% elif not log.审批人 %}status-wait
-                    {% else %}status-done{% endif %}
-                ">
-                    {% if log.状态结束时间 == '' %}
-                        未结束
-                    {% elif not log.审批人 %}
-                        待审批
-                    {% else %}
-                        已审批
-                    {% endif %}
-                </td>
-                
-                <td>{{ log.审批人 or '-' }}</td>
-                <td>{{ log.审批时间 or '-' }}</td>
-                
-                <td>
-                    {% if log.状态结束时间 == '' %}
-                        <button class="btn-disabled">不可批准</button>
-                    {% elif not log.审批人 %}
-                        <a href="/approve_detail/{{ loop.index0 }}" class="btn-approve">查看详情并审批</a>
-                    {% else %}
-                        <button class="btn-disabled">已审批</button>
-                    {% endif %}
-                </td>
-            </tr>
-            {% endfor %}
-        </tbody>
-    </table>
+    <div class="card">
+        <h2>状态记录与审批</h2>
 
-    <script>
-        // 状态+设备编号 双重筛选
-        function filterTable() {
-            const statusFilter = document.getElementById("statusFilter").value;
-            const eqFilter = document.getElementById("eqFilter").value.trim().toUpperCase();
-            const rows = document.querySelectorAll(".log-row");
+        <div class="filter">
+            <label for="eqFilter">设备编号筛选</label>
+            <input type="text" id="eqFilter" list="eqSuggest" placeholder="输入设备编号（完全一致）" autocomplete="off">
+            <datalist id="eqSuggest">
+                {% for eq in eq_id_to_name.keys() %}
+                <option value="{{ eq }}"></option>
+                {% endfor %}
+            </datalist>
+            <button type="button" id="clearFilter">清除</button>
+            <span class="empty" id="filterInfo" style="padding:0;"></span>
+        </div>
 
-            rows.forEach(row => {
-                const rowStatus = row.getAttribute("data-status");
-                const rowEqId = row.getAttribute("data-eqid") || "";
+        <div class="table-scroll">
+        <table id="logTable">
+            <thead>
+                <tr>
+                    <th>No.</th>
+                    <th>设备编号</th>
+                    <th>设备名称</th>
+                    <th>状态</th>
+                    <th>开始时间</th>
+                    <th>开始时操作人</th>
+                    <th>结束时间</th>
+                    <th>结束时操作人</th>
+                    <th>审批情况</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for log in logs %}
+                <tr data-eq="{{ log['设备编号'] }}">
+                    <td>{{ loop.index }}</td>
+                    <td>{{ log['设备编号'] }}</td>
+                    <td>{{ eq_id_to_name.get(log['设备编号'], '未知设备') }}</td>
+                    <td>{{ log['设备状态'] }}</td>
+                    <td>{{ log['状态开始时间'] }}</td>
+                    <td>{{ log['开始时操作人'] }}</td>
+                    <td>{{ log['状态结束时间'] or '-' }}</td>
+                    <td>{{ log['结束时操作人'] or '-' }}</td>
+                    <td>
+                        {% if log['审批人'] %}
+                            <span class="badge-ok">已审批</span><br>{{ log['审批人'] }}　{{ log['审批时间'] }}
+                        {% else %}
+                            <span class="badge-wait">未审批</span>
+                        {% endif %}
+                    </td>
+                    <td class="ops">
+                        <a href="{{ url_for('approve_detail', row_index=loop.index0) }}">详细</a>
+                        {% if not log['审批人'] and log['状态结束时间'] %}
+                        <form method="post" action="{{ url_for('approve_route', row_index=loop.index0) }}"
+                              onsubmit="return confirm('确认审批该记录？');">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                            <button type="submit">审批</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        </div>
 
-                const statusMatch = (statusFilter === "all") || (rowStatus === statusFilter);
-                const eqMatch = eqFilter === "" || rowEqId.toUpperCase().includes(eqFilter);
-                
-                row.style.display = (statusMatch && eqMatch) ? "" : "none";
-            });
-        }
+        {% if not logs %}
+        <div class="empty">暂无记录。</div>
+        {% endif %}
+    </div>
+</div>
 
-        // ===================== 设备编号联想功能 =====================
-        const equipmentData = {
-            ids: {{ eq_id_to_name.keys()|list|tojson }},
-        };
+<script>
+(function () {
+    var input = document.getElementById('eqFilter');
+    var rows = document.querySelectorAll('#logTable tbody tr');
+    var info = document.getElementById('filterInfo');
 
-        // 联想提示
-        function filterEqSuggestions() {
-            const input = document.getElementById('eqFilter');
-            const suggestions = document.getElementById('eqSuggestions');
-            const query = input.value.trim().toUpperCase();
-
-            suggestions.innerHTML = '';
-            if (!query) {
-                suggestions.classList.add('hide');
-                return;
-            }
-
-            const filteredIds = equipmentData.ids.filter(id => id.toUpperCase().includes(query));
-            if (filteredIds.length > 0) {
-                filteredIds.forEach(id => {
-                    const item = document.createElement('div');
-                    item.className = 'suggestion-item';
-                    item.textContent = id;
-                    item.onclick = () => { selectEqId(id); };
-                    suggestions.appendChild(item);
-                });
-                suggestions.classList.remove('hide');
-            } else {
-                suggestions.classList.add('hide');
-            }
-        }
-
-        // 选择设备编号
-        function selectEqId(equipmentId) {
-            const input = document.getElementById('eqFilter');
-            const suggestions = document.getElementById('eqSuggestions');
-            input.value = equipmentId;
-            filterTable();
-            suggestions.classList.add('hide');
-        }
-
-        // 点击外部关闭联想
-        document.addEventListener('click', function(e) {
-            const suggestions = document.getElementById('eqSuggestions');
-            if (!suggestions.contains(e.target) && e.target.id !== 'eqFilter') {
-                suggestions.classList.add('hide');
-            }
+    function apply() {
+        var q = input.value.trim().toUpperCase();
+        var shown = 0;
+        rows.forEach(function (tr) {
+            var eq = (tr.getAttribute('data-eq') || '').toUpperCase();
+            var hit = !q || eq === q;
+            tr.style.display = hit ? '' : 'none';
+            if (hit) { shown++; }
         });
+        info.textContent = q ? ('显示 ' + shown + ' 件') : '';
+    }
 
-        // 输入触发联想
-        document.getElementById('eqFilter').addEventListener('input', filterEqSuggestions);
-    </script>
-
+    input.addEventListener('input', apply);
+    document.getElementById('clearFilter').addEventListener('click', function () {
+        input.value = ''; apply(); input.focus();
+    });
+})();
+</script>
 </body>
 </html>

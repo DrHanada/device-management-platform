@@ -2,106 +2,136 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>审批详情确认 | 设备状态管理平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>审批详细 | 设备状态管理系统</title>
     <style>
-        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
-        body { max-width: 800px; margin: 40px auto; padding: 20px; }
-        h1 { font-size: 24px; margin-bottom: 20px; color: #333; }
-        .user-info { text-align: right; margin-bottom: 15px; }
-        .link { color: #007bff; text-decoration: none; margin-left: 10px; }
-        .detail-card { border: 1px solid #eee; padding: 25px; border-radius: 8px; margin-bottom: 30px; }
-        .form-group { margin-bottom: 18px; }
-        label { display: inline-block; width: 140px; font-weight: bold; color: #333; }
-        .value { display: inline-block; word-wrap: break-word; color: #555; }
-        .attach-link { color: #007bff; margin: 0 5px; text-decoration: underline; }
-        .btn-group { text-align: center; margin-top: 20px; }
-        .btn { padding: 10px 30px; margin: 0 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
-        .btn-ok { background-color: #28a745; color: white; }
-        .btn-back { background-color: #6c757d; color: white; }
-        .flash-msg { padding: 10px; margin-bottom: 20px; border-radius: 4px; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: "Microsoft YaHei", "微软雅黑", "Yu Gothic", sans-serif;
+            background: #eef2f7; color: #22303f; padding: 18px;
+        }
+        .wrap { max-width: 860px; margin: 0 auto; }
+        .top-bar {
+            display: flex; justify-content: space-between; align-items: center;
+            background: #1f3b57; color: #fff; border-radius: 10px;
+            padding: 14px 20px; margin-bottom: 16px;
+        }
+        .top-bar h1 { font-size: 18px; font-weight: 600; }
+        .top-bar .sub { font-size: 11px; color: #a9c1d8; margin-top: 2px; }
+        .user-bar { font-size: 13px; white-space: nowrap; }
+        .user-bar .who { color: #dbe8f4; margin-right: 10px; }
+        .user-bar a, .user-bar button {
+            display: inline-block; vertical-align: middle;
+            font-size: 13px; color: #fff; text-decoration: none;
+            background: rgba(255,255,255,0.14); border: 1px solid rgba(255,255,255,0.28);
+            border-radius: 5px; padding: 6px 12px; margin-left: 6px; cursor: pointer;
+            font-family: inherit; line-height: 1.2;
+        }
+        .user-bar a:hover, .user-bar button:hover { background: rgba(255,255,255,0.26); }
+        .user-bar form { display: inline; margin: 0; }
+        .card { background: #fff; border-radius: 10px; padding: 24px 26px;
+                box-shadow: 0 2px 10px rgba(0,0,0,0.06); }
+        h2 { font-size: 15px; color: #1f3b57; margin-bottom: 16px;
+             border-left: 4px solid #2f6ea5; padding-left: 9px; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { border: 1px solid #dde5ee; padding: 11px 13px; text-align: left; vertical-align: top; }
+        th { background: #f5f9fc; color: #35506b; width: 190px; font-weight: 600; }
+        td { word-break: break-word; white-space: pre-wrap; }
+        .attach a { color: #2f6ea5; margin-right: 12px; word-break: break-all; }
+        .btn-row { display: flex; gap: 12px; margin-top: 22px; }
+        button, a.ghost {
+            padding: 11px 26px; font-size: 14px; border-radius: 6px; border: none;
+            cursor: pointer; font-family: inherit; text-decoration: none; display: inline-block;
+        }
+        button.primary { background: #2f6ea5; color: #fff; }
+        button.primary:hover { background: #255a86; }
+        a.ghost { background: #f0f4f8; color: #35506b; border: 1px solid #d4dfea; }
+        .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
+                 border-radius: 7px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
     </style>
 </head>
 <body>
-    <h1>设备状态审批详情确认</h1>
-    <div class="user-info">
-        当前用户：{{ current_user }}（{{ ROLE_MAP.get(current_role) }}）
-        <a href="/approve_list" class="link">返回审批列表</a>
-    </div>
-
-    <div class="detail-card">
-        <div class="form-group">
-            <label>设备编号：</label>
-            <span class="value">{{ log_data.设备编号 }}</span>
+<div class="wrap">
+    <div class="top-bar">
+        <div>
+            <h1>审批详细</h1>
+            <div class="sub">Device Management Platform</div>
         </div>
-        <div class="form-group">
-            <label>设备名称：</label>
-            <span class="value">{{ eq_name }}</span>
-        </div>
-        <div class="form-group">
-            <label>设备状态：</label>
-            <span class="value">{{ log_data.设备状态 }}</span>
-        </div>
-        <div class="form-group">
-            <label>状态开始时间：</label>
-            <span class="value">{{ log_data.状态开始时间 }}</span>
-        </div>
-        <div class="form-group">
-            <label>开始时情况：</label>
-            <span class="value">{{ log_data.开始时状况 or '无' }}</span>
-        </div>
-        <div class="form-group">
-            <label>开始操作人：</label>
-            <span class="value">{{ log_data.开始时操作人 }}</span>
-        </div>
-        <div class="form-group">
-            <label>开始时附件：</label>
-            <span class="value">
-                {% if log_data.开始时附件 %}
-                    {% for file in log_data.开始时附件.split('\n') %}
-                        {% if file.strip() %}
-                            <a href="/attachments/{{ log_data.设备编号 }}/{{ file.strip() }}" target="_blank" class="attach-link">{{ file.strip() }}</a>
-                        {% endif %}
-                    {% endfor %}
-                {% else %}
-                    无
-                {% endif %}
-            </span>
-        </div>
-        <div class="form-group">
-            <label>状态结束时间：</label>
-            <span class="value">{{ log_data.状态结束时间 or '未结束' }}</span>
-        </div>
-        <div class="form-group">
-            <label>结束时情况：</label>
-            <span class="value">{{ log_data.结束时状况 or '无' }}</span>
-        </div>
-        <div class="form-group">
-            <label>结束操作人：</label>
-            <span class="value">{{ log_data.结束时操作人 or '无' }}</span>
-        </div>
-        <div class="form-group">
-            <label>结束时附件：</label>
-            <span class="value">
-                {% if log_data.结束时附件 %}
-                    {% for file in log_data.结束时附件.split('\n') %}
-                        {% if file.strip() %}
-                            <a href="/attachments/{{ log_data.设备编号 }}/{{ file.strip() }}" target="_blank" class="attach-link">{{ file.strip() }}</a>
-                        {% endif %}
-                    {% endfor %}
-                {% else %}
-                    无
-                {% endif %}
-            </span>
-        </div>
-        <div class="form-group">
-            <label>审批状态：</label>
-            <span class="value">{{ '待审批' if not log_data.审批人 else '已审批' }}</span>
+        <div class="user-bar">
+            <span class="who">{{ current_user }}（{{ ROLE_MAP.get(current_role, current_role) }}）</span>
+            <a href="{{ url_for('approve_list') }}">审批列表</a>
+            <a href="{{ url_for('index') }}">设备状态登记</a>
+            <form method="post" action="{{ url_for('logout') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit">退出登录</button>
+            </form>
         </div>
     </div>
 
-    <div class="btn-group">
-        <a href="/approve/{{ row_index }}" class="btn btn-ok" onclick="return confirm('确定审批该记录吗？')">确认审批</a>
-        <a href="/approve_list" class="btn btn-back">返回列表</a>
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for msg in messages %}
+            <div class="flash">{{ msg }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <div class="card">
+        <h2>记录 No.{{ row_index + 1 }}　{{ log_data['设备编号'] }}　{{ eq_name }}</h2>
+
+        <table>
+            <tr><th>设备编号</th><td>{{ log_data['设备编号'] }}</td></tr>
+            <tr><th>设备名称</th><td>{{ eq_name }}</td></tr>
+            <tr><th>设备状态</th><td>{{ log_data['设备状态'] }}</td></tr>
+            <tr><th>状态开始时间</th><td>{{ log_data['状态开始时间'] }}</td></tr>
+            <tr><th>开始时状况</th><td>{{ log_data['开始时状况'] or '-' }}</td></tr>
+            <tr><th>开始时操作人</th><td>{{ log_data['开始时操作人'] or '-' }}</td></tr>
+            <tr><th>开始时附件</th>
+                <td class="attach">
+                    {% set start_files = (log_data['开始时附件'] or '').split('\n') %}
+                    {% set ns = namespace(found=false) %}
+                    {% for name in start_files %}
+                        {% if name.strip() %}
+                            {% set ns.found = true %}
+                            <a href="{{ url_for('get_attachment', eq_id=log_data['设备编号'], filename=name.strip()) }}"
+                               rel="noopener noreferrer">{{ name.strip() }}</a>
+                        {% endif %}
+                    {% endfor %}
+                    {% if not ns.found %}-{% endif %}
+                </td>
+            </tr>
+            <tr><th>状态结束时间</th><td>{{ log_data['状态结束时间'] or '-' }}</td></tr>
+            <tr><th>结束时状况</th><td>{{ log_data['结束时状况'] or '-' }}</td></tr>
+            <tr><th>结束时操作人</th><td>{{ log_data['结束时操作人'] or '-' }}</td></tr>
+            <tr><th>结束时附件</th>
+                <td class="attach">
+                    {% set end_files = (log_data['结束时附件'] or '').split('\n') %}
+                    {% set ns2 = namespace(found=false) %}
+                    {% for name in end_files %}
+                        {% if name.strip() %}
+                            {% set ns2.found = true %}
+                            <a href="{{ url_for('get_attachment', eq_id=log_data['设备编号'], filename=name.strip()) }}"
+                               rel="noopener noreferrer">{{ name.strip() }}</a>
+                        {% endif %}
+                    {% endfor %}
+                    {% if not ns2.found %}-{% endif %}
+                </td>
+            </tr>
+            <tr><th>审批人</th><td>{{ log_data['审批人'] or '未审批' }}</td></tr>
+            <tr><th>审批时间</th><td>{{ log_data['审批时间'] or '-' }}</td></tr>
+        </table>
+
+        <div class="btn-row">
+            {% if not log_data['审批人'] and log_data['状态结束时间'] %}
+            <form method="post" action="{{ url_for('approve_route', row_index=row_index) }}"
+                  onsubmit="return confirm('确认审批该记录？');">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="primary">确认审批</button>
+            </form>
+            {% endif %}
+            <a class="ghost" href="{{ url_for('approve_list') }}">返回审批列表</a>
+        </div>
     </div>
+</div>
 </body>
 </html>

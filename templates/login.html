@@ -2,76 +2,63 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>登录 | 设备状态管理平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>登录 | 设备状态管理系统</title>
     <style>
-        * {
-            font-family: "Microsoft YaHei", sans-serif;
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: "Microsoft YaHei", "微软雅黑", "Yu Gothic", sans-serif;
+            background: #eef2f7;
+            display: flex; align-items: center; justify-content: center;
+            min-height: 100vh; padding: 20px;
         }
-        .login-container {
-            max-width: 400px;
-            margin: 100px auto;
-            padding: 20px;
-            border: 1px solid #ccc;
-            border-radius: 8px;
+        .login-card {
+            width: 380px; background: #fff; border-radius: 10px;
+            box-shadow: 0 6px 24px rgba(0,0,0,0.10); padding: 32px 28px;
         }
-        .form-group {
-            margin-bottom: 15px;
+        h1 { font-size: 20px; color: #1f3b57; text-align: center; margin-bottom: 6px; }
+        .sub { font-size: 12px; color: #8a98a8; text-align: center; margin-bottom: 24px; }
+        label { display: block; font-size: 13px; color: #40536b; margin-bottom: 6px; }
+        input[type="text"], input[type="password"] {
+            width: 100%; padding: 10px 12px; font-size: 14px;
+            border: 1px solid #c9d6e3; border-radius: 6px; margin-bottom: 16px;
         }
-        label {
-            display: block;
-            margin-bottom: 5px;
-            font-weight: bold;
+        input[type="text"]:focus, input[type="password"]:focus {
+            outline: none; border-color: #2f6ea5; box-shadow: 0 0 0 2px rgba(47,110,165,0.15);
         }
-        input, select {
-            width: 100%;
-            padding: 8px;
-            border: 1px solid #ccc;
-            border-radius: 4px;
-            font-size: 14px;
+        button {
+            width: 100%; padding: 11px; font-size: 15px; color: #fff;
+            background: #2f6ea5; border: none; border-radius: 6px; cursor: pointer;
         }
-        .btn {
-            width: 100%;
-            padding: 10px;
-            background-color: #007bff;
-            color: white;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 14px;
-        }
-        .error-msg {
-            color: red;
-            margin-bottom: 15px;
-        }
+        button:hover { background: #255a86; }
+        .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
+                 border-radius: 6px; padding: 9px 12px; font-size: 13px; margin-bottom: 16px; }
+        .note { font-size: 11px; color: #94a3b3; margin-top: 16px; line-height: 1.6; }
     </style>
 </head>
 <body>
-    <div class="login-container">
-        <h2>设备状态管理平台</h2>
-        <h3>用户登录</h3>
-        
-        <!-- 错误提示 -->
-        {% with messages = get_flashed_messages() %}
-            {% if messages %}
-                <div class="error-msg">{{ messages[0] }}</div>
-            {% endif %}
-        {% endwith %}
-        <form method="POST" action="/login">
-            <div class="form-group">
-                <label for="username">用户名</label>
-                <select id="username" name="username" required>
-                    <option value="">-- 请选择用户名 --</option>
-                    {% for username in username_list %}
-                        <option value="{{ username }}">{{ username }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div class="form-group">
-                <label for="password">密码</label>
-                <input type="password" id="password" name="password" required>
-            </div>
-            <button type="submit" class="btn">登录</button>
-        </form>
-    </div>
+<div class="login-card">
+    <h1>设备状态管理系统</h1>
+    <p class="sub">Device Management Platform</p>
+
+    {% with messages = get_flashed_messages() %}
+        {% if messages %}
+            {% for msg in messages %}
+            <div class="flash">{{ msg }}</div>
+            {% endfor %}
+        {% endif %}
+    {% endwith %}
+
+    <form method="post" action="{{ url_for('login') }}" autocomplete="off">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <label for="username">用户名</label>
+        <input type="text" id="username" name="username" required maxlength="50">
+        <label for="password">密码</label>
+        <input type="password" id="password" name="password" required maxlength="100">
+        <button type="submit">登录</button>
+    </form>
+
+    <p class="note">初期密码登录后，系统将要求立即修改密码。</p>
+</div>
 </body>
 </html>

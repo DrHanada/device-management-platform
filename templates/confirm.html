@@ -2,87 +2,90 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
-    <title>確認 | 生产设备状态管理平台</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>确认内容 | 设备状态管理系统</title>
     <style>
-        * { font-family: "Microsoft YaHei", sans-serif; margin: 0; padding: 0; box-sizing: border-box; }
-        body { max-width: 700px; margin: 40px auto; padding: 20px; }
-        h1 { margin-bottom: 30px; font-size: 24px; color: #333; }
-        .confirm-card { border: 1px solid #eee; border-radius: 8px; padding: 20px; margin-bottom: 30px; }
-        .form-group { margin-bottom: 15px; }
-        label { display: inline-block; width: 120px; font-weight: bold; color: #333; }
-        .value { display: inline-block; width: 400px; word-wrap: break-word; }
-        .file-list { margin-left: 120px; margin-top: 5px; padding: 8px; background-color: #f9f9f9; border-radius: 4px; }
-        .btn-group { text-align: center; margin-top: 20px; }
-        .btn { padding: 10px 30px; margin: 0 10px; border: none; border-radius: 4px; cursor: pointer; font-size: 16px; }
-        .btn-ok { background-color: #28a745; color: white; }
-        .btn-ng { background-color: #dc3545; color: white; }
-        .back-link { display: block; text-align: center; margin-top: 20px; color: #007bff; text-decoration: none; }
-        .approve-tip { padding: 10px; background-color: #e3f2fd; border-radius: 4px; margin-bottom: 20px; color: #0d47a1; font-size: 14px; }
-        .no-approve-tip { padding: 10px; background-color: #fff3cd; border-radius: 4px; margin-bottom: 20px; color: #85640d; font-size: 14px; }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: "Microsoft YaHei", "微软雅黑", "Yu Gothic", sans-serif;
+            background: #eef2f7; color: #22303f; padding: 18px;
+        }
+        .wrap { max-width: 820px; margin: 0 auto; }
+        .card {
+            background: #fff; border-radius: 10px; padding: 24px 26px;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.06);
+        }
+        h1 { font-size: 18px; color: #1f3b57; margin-bottom: 4px; }
+        .sub { font-size: 12px; color: #8a98a8; margin-bottom: 20px; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { border: 1px solid #dde5ee; padding: 11px 13px; text-align: left; vertical-align: top; }
+        th { background: #f5f9fc; color: #35506b; width: 190px; font-weight: 600; }
+        td { color: #22303f; word-break: break-all; }
+        .mode { display: inline-block; font-size: 12px; padding: 3px 9px; border-radius: 10px;
+                background: #e6f0f9; color: #1f5c8b; }
+        .mode.close { background: #fdf0e3; color: #96591a; }
+        .btn-row { display: flex; gap: 12px; margin-top: 22px; }
+        button, a.ghost {
+            padding: 11px 26px; font-size: 14px; border-radius: 6px; border: none;
+            cursor: pointer; font-family: inherit; text-decoration: none; display: inline-block;
+        }
+        button.primary { background: #2f6ea5; color: #fff; }
+        button.primary:hover { background: #255a86; }
+        a.ghost { background: #f0f4f8; color: #35506b; border: 1px solid #d4dfea; }
+        .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
+                 border-radius: 7px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
     </style>
 </head>
 <body>
-    <h1>設備状態 入力確認</h1>
-    <!-- 承認権限のヒント表示 -->
-    {% if form_data.has_approve_permission %}
-    <div class="approve-tip">✅ 你拥有审批权限，本次操作将自动完成审批记录</div>
-    {% else %}
-    <div class="no-approve-tip">⚠️ 你无审批权限，本次操作需设备管理员/系统管理员后续审批</div>
-    {% endif %}
+<div class="wrap">
+    <div class="card">
+        <h1>请确认登记内容</h1>
+        <p class="sub">确认无误后按「确定保存」。如需修改，请返回上一画面。</p>
 
-    <div class="confirm-card">
-        <div class="form-group">
-            <label>設備番号：</label>
-            <span class="value">{{ form_data.equipment_id }}</span>
-        </div>
-        <div class="form-group">
-            <label>設備名：</label>
-            <span class="value">{{ form_data.equipment_name }}</span>
-        </div>
-        <div class="form-group">
-            <label>設備状態：</label>
-            <span class="value">{{ form_data.status }}</span>
-        </div>
-        <div class="form-group">
-            <label>操作モード：</label>
-            <span class="value">{{ "状態開始" if form_data.form_mode == "new" else "状態終了/変更" }}</span>
-        </div>
-        {% if form_data.form_mode == "new" %}
-        <div class="form-group">
-            <label>開始時状況：</label>
-            <div class="value">{{ form_data.start_detail or "なし" }}</div>
-        </div>
-        {% else %}
-        <div class="form-group">
-            <label>元状態：</label>
-            <span class="value">{{ form_data.old_status }}</span>
-        </div>
-        <div class="form-group">
-            <label>終了時状況：</label>
-            <div class="value">{{ form_data.end_detail or "なし" }}</div>
-        </div>
-        {% endif %}
-        <div class="form-group">
-            <label>操作人：</label>
-            <span class="value">{{ form_data.current_user }}</span>
-        </div>
-        <div class="form-group">
-            <label>添付ファイル：</label>
-            <div class="value">{{ form_data.success_files|length if form_data.success_files else 0 }}件</div>
-            {% if form_data.success_files %}
-            <div class="file-list">
-                {% for file in form_data.success_files %}
-                <div>{{ file }}</div>
+        {% with messages = get_flashed_messages() %}
+            {% if messages %}
+                {% for msg in messages %}
+                <div class="flash">{{ msg }}</div>
                 {% endfor %}
-            </div>
             {% endif %}
+        {% endwith %}
+
+        <table>
+            <tr><th>登记类型</th>
+                <td>
+                    {% if form_data.form_mode == 'close' %}
+                        <span class="mode close">结束 / 变更状态</span>
+                    {% else %}
+                        <span class="mode">开始状态登记</span>
+                    {% endif %}
+                </td>
+            </tr>
+            <tr><th>设备编号</th><td>{{ form_data.equipment_id }}</td></tr>
+            <tr><th>设备名称</th><td>{{ form_data.equipment_name or '-' }}</td></tr>
+            <tr><th>设备状态</th><td>{{ form_data.status or '-' }}</td></tr>
+            {% if form_data.form_mode == 'close' %}
+            <tr><th>当前（开始时）状态</th><td>{{ form_data.old_status or '-' }}</td></tr>
+            {% endif %}
+            <tr><th>开始时状况</th><td>{{ form_data.start_detail or '-' }}</td></tr>
+            <tr><th>结束时状况</th><td>{{ form_data.end_detail or '-' }}</td></tr>
+            <tr><th>操作人</th><td>{{ form_data.current_user }}</td></tr>
+            <tr><th>附件</th>
+                <td>
+                    {% if form_data.success_files %}
+                        {% for name in form_data.success_files %}{{ name }}{% if not loop.last %}<br>{% endif %}{% endfor %}
+                    {% else %}-{% endif %}
+                </td>
+            </tr>
+        </table>
+
+        <div class="btn-row">
+            <form method="post" action="{{ url_for('save_confirm') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="primary">确定保存</button>
+            </form>
+            <a class="ghost" href="{{ url_for('cancel_confirm') }}">返回修改</a>
         </div>
     </div>
-    <div class="btn-group">
-        <form action="/save_confirm" method="post" style="display: inline;">
-            <button type="submit" class="btn btn-ok">確認OK（保存）</button>
-        </form>
-        <a href="/cancel_confirm" class="btn btn-ng">確認NG（修正へ戻る）</a>
-    </div>
+</div>
 </body>
 </html>

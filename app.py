@@ -1,9 +1,13 @@
-from flask import Flask, render_template, request, redirect, url_for, session, flash, send_from_directory
+from flask import (Flask, render_template, request, redirect, url_for, session, flash,
+                   send_from_directory, abort)
 import pandas as pd
 from datetime import datetime, timedelta
 import os
 import shutil
 import uuid
+import hmac
+import secrets
+import time
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
@@ -11,7 +15,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 # ===================== アプリ情報 =====================
 APP_NAME = "Device Management Platform"
-APP_VERSION = "0.0.1"
+APP_VERSION = "0.0.2"
 __version__ = APP_VERSION
 
 # ===================== フォルダ位置の自動判定 =====================
@@ -32,12 +36,36 @@ LOG_FILE_PATH = os.path.join(DATA_STORAGE_PATH, "Equipment_Status_Log.xlsx")
 UPLOAD_FOLDER = os.path.join(DATA_STORAGE_PATH, "attachments")
 UPLOAD_TEMP_FOLDER = os.path.join(DATA_STORAGE_PATH, "temp_attach")
 
-# ===================== セキュリティ設定（環境変数で上書き可能） =====================
-# 本番運用では必ず環境変数 DMP_SECRET_KEY に任意の長い文字列を設定してください。
+# ===================== セキュリティ設定 =====================
+# 【P0】Secret Key：環境変数を優先。未設定時は Data_Storage に自動生成して保存（既定キーの共有を廃止）
+DEFAULT_ADMIN_PASSWORD = "88888888"
+SECRET_KEY_FILE = os.path.join(DATA_STORAGE_PATH, ".flask_secret_key")
+
+# ディレクトリ作成（存在しない場合は自動生成。secret key ファイル生成より先に実施）
+os.makedirs(DATA_STORAGE_PATH, exist_ok=True)
+os.makedirs(UPLOAD_FOLDER, exist_ok=True)
+os.makedirs(UPLOAD_TEMP_FOLDER, exist_ok=True)
+
 SECRET_KEY = os.environ.get("DMP_SECRET_KEY", "").strip()
 if not SECRET_KEY:
-    SECRET_KEY = "change-me-equipment-management-0001"
-    print("警告：環境変数 DMP_SECRET_KEY が未設定です。既定キーで起動します（本番では必ず設定してください）。")
+    if os.environ.get("DMP_SECRET_KEY_REQUIRED", "0").strip().lower() in ("1", "true", "yes", "on"):
+        raise RuntimeError("DMP_SECRET_KEY が未設定です（DMP_SECRET_KEY_REQUIRED=1）。環境変数を設定してください。")
+    if os.path.exists(SECRET_KEY_FILE):
+        try:
+            with open(SECRET_KEY_FILE, "r", encoding="utf-8") as f:
+                SECRET_KEY = f.read().strip()
+        except Exception:
+            SECRET_KEY = ""
+    if not SECRET_KEY:
+        SECRET_KEY = secrets.token_urlsafe(48)
+        try:
+            with open(SECRET_KEY_FILE, "w", encoding="utf-8") as f:
+                f.write(SECRET_KEY)
+            os.chmod(SECRET_KEY_FILE, 0o600)
+            print(f"信息：随机 secret key を生成し保存しました -> {SECRET_KEY_FILE}")
+        except Exception as e:
+            print(f"警告：secret key ファイルの保存に失敗しました（{e}）。環境変数 DMP_SECRET_KEY を設定してください。")
+    print("注意：環境変数 DMP_SECRET_KEY 未設定のため、保存済みの自動生成キーで起動します。")
 
 # ===================== Flaskアプリ初期化 =====================
 # app = Flask(...) と secret_key の設定は、このファイル内で「ここ1か所だけ」にしてください。
@@ -46,12 +74,109 @@ app.secret_key = SECRET_KEY
 app.config["SECRET_KEY"] = SECRET_KEY
 app.permanent_session_lifetime = timedelta(hours=1)
 
-# ディレクトリ作成（存在しない場合は自動生成）
-os.makedirs(DATA_STORAGE_PATH, exist_ok=True)
-os.makedirs(UPLOAD_FOLDER, exist_ok=True)
-os.makedirs(UPLOAD_TEMP_FOLDER, exist_ok=True)
+# 【P0/P1】Cookie・アップロード上限・CSRF の設定
+HTTPS_ENABLED = os.environ.get("DMP_HTTPS", "0").strip().lower() in ("1", "true", "yes", "on")
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,          # JS から Cookie を読ませない
+    SESSION_COOKIE_SECURE=HTTPS_ENABLED,   # HTTPS 運用時は True（環境変数 DMP_HTTPS=1）
+    SESSION_COOKIE_SAMESITE="Lax",         # クロスサイト送信を抑制
+    MAX_CONTENT_LENGTH=int(os.environ.get("DMP_MAX_UPLOAD_MB", "20")) * 1024 * 1024,
+)
 app.config['UPLOAD_FOLDER'] = UPLOAD_FOLDER
 app.config['UPLOAD_TEMP_FOLDER'] = UPLOAD_TEMP_FOLDER
+
+# 【P0】アップロード許可拡張子（サーバー側で必ず検証する）
+ALLOWED_UPLOAD_EXT = {".pdf", ".jpg", ".jpeg", ".png", ".docx", ".xlsx"}
+
+# 【P1】ログイン試行制限（ブルートフォース対策）
+LOGIN_MAX_ATTEMPTS = int(os.environ.get("DMP_LOGIN_MAX_ATTEMPTS", "5"))
+LOGIN_LOCK_SECONDS = int(os.environ.get("DMP_LOGIN_LOCK_SECONDS", "600"))
+_login_failures = {}   # key: "ユーザー名|IP" -> [失敗時刻(monotonic)]
+
+# ===================== セキュリティ共通関数（CSRF / ログイン制限 / 入力検証） =====================
+def get_csrf_token():
+    """セッションに紐づく CSRF トークンを返す（無ければ生成）。"""
+    token = session.get("_csrf_token")
+    if not token:
+        token = secrets.token_urlsafe(32)
+        session["_csrf_token"] = token
+    return token
+
+def verify_csrf_token():
+    token = session.get("_csrf_token", "")
+    sent = (request.form.get("csrf_token") or request.headers.get("X-CSRF-Token") or "").strip()
+    return bool(token) and bool(sent) and hmac.compare_digest(token, sent)
+
+def sanitize_filename(name):
+    """アップロードされたファイル名を安全な形に正規化する（日本語・中国語名は保持）。"""
+    name = (name or "").replace("\\", "/")
+    name = name.split("/")[-1]                                   # パス要素を除去
+    name = "".join(ch for ch in name if ch.isprintable() and ch not in '<>:"|?*\x00')
+    name = name.strip().strip(".")
+    if not name:
+        return ""
+    base, ext = os.path.splitext(name)
+    base = base[:100].strip()
+    if not base:
+        return ""
+    return base + ext.lower()
+
+def is_safe_name(name, max_len=200):
+    """URL パラメータ等から受け取った名前が安全か（ディレクトリ移動・制御文字を含まないか）。"""
+    if not name or len(name) > max_len:
+        return False
+    if name in (".", "..") or name.startswith("."):
+        return False
+    if any(c in name for c in ("/", "\\", "\x00")):
+        return False
+    return all(ch.isprintable() for ch in name)
+
+def _login_key(username):
+    return f"{username}|{request.remote_addr or ''}"
+
+def is_login_locked(username):
+    now = time.monotonic()
+    key = _login_key(username)
+    recent = [t for t in _login_failures.get(key, []) if now - t < LOGIN_LOCK_SECONDS]
+    _login_failures[key] = recent
+    return len(recent) >= LOGIN_MAX_ATTEMPTS
+
+def register_login_failure(username):
+    _login_failures.setdefault(_login_key(username), []).append(time.monotonic())
+
+def clear_login_failures(username):
+    _login_failures.pop(_login_key(username), None)
+
+# 【P1】初期パスワードのままのユーザーは変更画面へ誘導する（仮パスワードのまま使わせない）
+FORCE_PWD_CHANGE_ENDPOINTS = {"change_pwd", "logout", "static", "login"}
+
+@app.before_request
+def _security_guard():
+    # ① CSRF：状態変更を伴う POST はすべてトークン必須
+    if request.method == "POST" and not verify_csrf_token():
+        flash("非法请求（CSRF 校验失败），请重新操作。")
+        return redirect(url_for("login") if not is_authenticated() else url_for("index"))
+    # ② 初期パスワードのままなら変更画面へ
+    if (is_authenticated() and session.get("must_change_pwd")
+            and request.method == "GET"
+            and request.endpoint not in FORCE_PWD_CHANGE_ENDPOINTS):
+        flash("请先修改初始密码后再使用系统。")
+        return redirect(url_for("change_pwd"))
+
+@app.context_processor
+def _inject_csrf_token():
+    return {"csrf_token": get_csrf_token()}
+
+@app.after_request
+def _security_headers(response):
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    return response
+
+@app.errorhandler(413)
+def _handle_too_large(e):
+    limit_mb = app.config.get("MAX_CONTENT_LENGTH", 0) // (1024 * 1024)
+    flash(f"文件过大，附件合计不得超过 {limit_mb} MB。")
+    return redirect(url_for("index"))
 
 # ===================== Excelフォーマット設定 =====================
 EXCEL_FONT = Font(name="Microsoft YaHei", size=10)
@@ -105,7 +230,7 @@ def init_user_master():
     init_excel_file(MASTER_USER_PATH, "User_List", USER_COLUMNS)
     df = pd.read_excel(MASTER_USER_PATH, sheet_name="User_List", dtype=str, keep_default_na=False)
     if not df[df["用户名"] == "admin"].any().any():
-        hashed_pw = generate_password_hash("88888888")
+        hashed_pw = generate_password_hash(DEFAULT_ADMIN_PASSWORD)
         new_row = pd.DataFrame({"用户名": ["admin"], "密码哈希": [hashed_pw], "角色": ["sys_admin"]})
         df = pd.concat([df, new_row], ignore_index=True)
         with pd.ExcelWriter(MASTER_USER_PATH, engine='openpyxl', mode='w') as writer:
@@ -329,17 +454,28 @@ def get_valid_equipment_ids():
     return valid_ids, eq_id_to_name
 
 def save_temp_attach(files):
+    """【P0】アップロードを安全に保存する：ファイル名の正規化＋拡張子のサーバー側検証＋保存先の限定"""
     temp_dir = str(uuid.uuid4())
     temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
     os.makedirs(temp_dir_path, exist_ok=True)
     success_files = []
+    rejected_files = []
     for file in files:
-        if file.filename == "":
+        if not file or file.filename == "":
             continue
-        file_path = os.path.join(temp_dir_path, file.filename)
+        safe_name = sanitize_filename(file.filename)          # パス要素・危険文字を除去
+        ext = os.path.splitext(safe_name)[1].lower()
+        if not safe_name or ext not in ALLOWED_UPLOAD_EXT:
+            rejected_files.append(file.filename)               # 拡張子はサーバー側で判定
+            continue
+        file_path = os.path.join(temp_dir_path, safe_name)
+        # 念のため：保存先が一時フォルダ内に収まっていることを確認
+        if os.path.dirname(os.path.abspath(file_path)) != os.path.abspath(temp_dir_path):
+            rejected_files.append(file.filename)
+            continue
         file.save(file_path)
-        success_files.append(file.filename)
-    return temp_dir, success_files
+        success_files.append(safe_name)
+    return temp_dir, success_files, rejected_files
 
 def move_temp_attach(temp_dir, equipment_id):
     temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
@@ -348,6 +484,8 @@ def move_temp_attach(temp_dir, equipment_id):
     success_files = []
     if os.path.exists(temp_dir_path):
         for file_name in os.listdir(temp_dir_path):
+            if not is_safe_name(file_name):                     # 念のため再検証
+                continue
             temp_file = os.path.join(temp_dir_path, file_name)
             target_file = os.path.join(target_dir, file_name)
             if not os.path.exists(target_file):
@@ -395,24 +533,34 @@ def approve_log(row_index):
 @app.route("/login", methods=["GET", "POST"])
 def login():
     init_user_master()
-    users = get_all_users()
-    username_list = [user["用户名"] for user in users]
     if request.method == "POST":
-        username = request.form.get("username")
-        password = request.form.get("password")
-        hashed_pw, role = get_user_info(username)
+        username = (request.form.get("username") or "").strip()
+        password = request.form.get("password") or ""
+
+        # 【P1】ログイン試行制限（一定回数失敗でロック）
+        if username and is_login_locked(username):
+            flash(f"登录失败次数过多，请 {LOGIN_LOCK_SECONDS // 60} 分钟后重试。")
+            return render_template("login.html")
+
+        hashed_pw, role = get_user_info(username) if username else (None, "")
         if hashed_pw and check_password_hash(hashed_pw, password):
+            clear_login_failures(username)
+            session.clear()                      # セッション固定攻撃対策（ログイン時に作り直す）
             session["username"] = username
             session["role"] = role
+            # 【P1】初期パスワードのままか判定（ハッシュ照合のみ、平文は保持しない）
+            session["must_change_pwd"] = check_password_hash(hashed_pw, DEFAULT_ADMIN_PASSWORD)
+            get_csrf_token()                     # 新しい CSRF トークンを発行
             if is_sys_admin():
                 return redirect(url_for("user_manage"))
-            else:
-                return redirect(url_for("index"))
-        else:
-            flash("用户名或密码错误")
-    return render_template("login.html", username_list=username_list)
+            return redirect(url_for("index"))
 
-@app.route("/logout")
+        register_login_failure(username)
+        flash("用户名或密码错误")
+    # 【P1】ユーザー名の一覧は表示しない（ユーザー列挙の防止）
+    return render_template("login.html")
+
+@app.route("/logout", methods=["POST"])
 def logout():
     session.clear()
     for temp_dir in os.listdir(app.config['UPLOAD_TEMP_FOLDER']):
@@ -454,8 +602,14 @@ def change_pwd():
     if not old_pwd or not new_pwd or new_pwd != confirm_pwd:
         flash("密码输入错误，请确认新密码两次输入一致")
         return redirect(url_for("change_pwd"))
+    # 【P1】簡易パスワードポリシー（長さ・初期パスワード流用の禁止）
+    if len(new_pwd) < 8 or new_pwd == DEFAULT_ADMIN_PASSWORD:
+        flash("新密码至少 8 位，且不得使用初始密码。")
+        return redirect(url_for("change_pwd"))
     # パスワード変更実行
     success, msg = change_password(session["username"], old_pwd, new_pwd)
+    if success:
+        session["must_change_pwd"] = False          # 初期パスワード状態を解除
     flash(msg)
     return redirect(url_for("change_pwd"))
 
@@ -470,11 +624,16 @@ def add_user_route():
     if not username or not password or not role:
         flash("所有项不能为空")
         return redirect(url_for("user_manage"))
+    # 【P1】簡易パスワードポリシー
+    if len(password) < 8 or password == DEFAULT_ADMIN_PASSWORD:
+        flash("密码至少 8 位，且不得使用初始密码。")
+        return redirect(url_for("user_manage"))
     success, msg = add_user(username, password, role)
     flash(msg)
     return redirect(url_for("user_manage"))
 
-@app.route("/delete_user/<username>")
+# 【P1】ユーザー削除は POST のみ（GET リンクによる誤操作・CSRF を防止）
+@app.route("/delete_user/<username>", methods=["POST"])
 def delete_user_route(username):
     if not is_sys_admin():
         flash("权限不足")
@@ -497,7 +656,12 @@ def change_password_route():
     if not old_pw or not new_pw or new_pw != confirm_pw:
         flash("密码输入错误")
         return redirect(url_for("user_manage"))
+    if len(new_pw) < 8 or new_pw == DEFAULT_ADMIN_PASSWORD:
+        flash("新密码至少 8 位，且不得使用初始密码。")
+        return redirect(url_for("user_manage"))
     success, msg = change_password(current_user, old_pw, new_pw)
+    if success:
+        session["must_change_pwd"] = False
     flash(msg)
     return redirect(url_for("user_manage"))
 
@@ -615,7 +779,10 @@ def confirm():
         has_unfinished, old_status, start_detail_from_log, start_attach_from_log = check_unfinished(equipment_id)
 
     attachments = request.files.getlist('attachments')
-    temp_dir, success_files = save_temp_attach(attachments)
+    temp_dir, success_files, rejected_files = save_temp_attach(attachments)
+    if rejected_files:
+        flash("以下文件因类型不允许或文件名不安全被拒绝：" + "、".join(rejected_files)
+              + "（允许类型：PDF / JPG / PNG / DOCX / XLSX）")
 
     form_data = {
         "equipment_id": equipment_id,
@@ -756,7 +923,8 @@ def approve_list():
         ROLE_MAP=ROLE_MAP
     )
 
-@app.route("/approve/<int:row_index>")
+# 【P1】承認は POST のみ（URL クリックで承認が実行される状態を廃止）
+@app.route("/approve/<int:row_index>", methods=["POST"])
 def approve_route(row_index):
     if not is_authenticated() or not has_approve_permission():
         flash("权限不足")
@@ -766,11 +934,25 @@ def approve_route(row_index):
     flash(msg)
     return redirect(url_for("approve_list"))
 
-# ===================== ルーティング：添付ファイルダウンロード（追加） =====================
+# ===================== ルーティング：添付ファイルダウンロード =====================
 @app.route('/attachments/<eq_id>/<filename>')
 def get_attachment(eq_id, filename):
-    # 添付ファイルフォルダからファイルを返す
-    return send_from_directory(app.config['UPLOAD_FOLDER'], f"{eq_id}/{filename}", as_attachment=False)
+    # 【P0】ログイン必須
+    if not is_authenticated():
+        flash("请先登录后再查看附件。")
+        return redirect(url_for("login"))
+    # 【P0】設備番号・ファイル名の妥当性検証（パス移動・制御文字を拒否）
+    if not is_safe_name(eq_id, 50) or not is_safe_name(filename):
+        abort(404)
+    target_file = os.path.join(app.config['UPLOAD_FOLDER'], eq_id, filename)
+    if not os.path.isfile(target_file):
+        abort(404)
+    # 【P0】ブラウザ内表示（inline）を禁止し、常にダウンロードとして返す
+    resp = send_from_directory(app.config['UPLOAD_FOLDER'], f"{eq_id}/{filename}",
+                               as_attachment=True, download_name=filename)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    return resp
 
 # ===================== ルーティング：承認詳細確認画面（追加） =====================
 @app.route('/approve_detail/<int:row_index>')
@@ -810,15 +992,28 @@ app.config['UPLOAD_TEMP_FOLDER'] = UPLOAD_TEMP_FOLDER
 
 # ===================== アプリ起動 =====================
 if __name__ == "__main__":
-    HOST = os.environ.get("DMP_HOST", "0.0.0.0")
+    # 【P0】既定はローカルバインド＋デバッグ無効（外部公開時は必ず環境変数で調整）
+    HOST = os.environ.get("DMP_HOST", "127.0.0.1")
     PORT = int(os.environ.get("DMP_PORT", "5000"))
-    DEBUG = os.environ.get("DMP_DEBUG", "1").strip().lower() in ("1", "true", "yes", "on")
+    DEBUG = os.environ.get("DMP_DEBUG", "0").strip().lower() in ("1", "true", "yes", "on")
+
+    # 【P1】HTTPS を直接終端する場合（証明書を指定）
+    SSL_CERT = os.environ.get("DMP_SSL_CERT", "").strip()
+    SSL_KEY = os.environ.get("DMP_SSL_KEY", "").strip()
+    SSL_CONTEXT = (SSL_CERT, SSL_KEY) if SSL_CERT and SSL_KEY else None
+    if SSL_CONTEXT:
+        app.config["SESSION_COOKIE_SECURE"] = True   # HTTPS 時は Secure Cookie を強制
 
     # 起動時に使用フォルダを表示（設置場所の確認用）
     print(f"{APP_NAME} v{APP_VERSION}")
     print(f"アプリ設置フォルダ (BASE_DIR)      : {BASE_DIR}")
     print(f"テンプレートフォルダ (templates)   : {TEMPLATE_FOLDER}")
     print(f"データ保存フォルダ (Data_Storage)  : {DATA_STORAGE_PATH}")
+    print(f"待受: {HOST}:{PORT} / debug={DEBUG} / HTTPS={'有効' if SSL_CONTEXT else '無効'}")
+    if HOST == "0.0.0.0":
+        print("警告：すべてのネットワークインターフェースで待受しています。外部公開時は HTTPS とアクセス制限を併用してください。")
+    if DEBUG:
+        print("警告：デバッグモードが有効です。本番・外部公開時は DMP_DEBUG=0 にしてください。")
     if not os.path.isdir(TEMPLATE_FOLDER):
         print("警告：templates フォルダが見つかりません。app.py と同じ階層に templates フォルダを配置してください。")
     if not os.path.exists(MASTER_FILE_PATH):
@@ -826,5 +1021,4 @@ if __name__ == "__main__":
 
     init_user_master()
     init_log_file()
-    app.run(host=HOST, port=PORT, debug=DEBUG)
-#（注：内容由AI生成）
+    app.run(host=HOST, port=PORT, debug=DEBUG, ssl_context=SSL_CONTEXT)
