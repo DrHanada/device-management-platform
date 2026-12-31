@@ -15,7 +15,7 @@ from werkzeug.security import generate_password_hash, check_password_hash
 
 # ===================== アプリ情報 =====================
 APP_NAME = "Device Management Platform"
-APP_VERSION = "0.0.2"
+APP_VERSION = "0.0.3"
 __version__ = APP_VERSION
 
 # ===================== フォルダ位置の自動判定 =====================
@@ -170,6 +170,15 @@ def _inject_csrf_token():
 @app.after_request
 def _security_headers(response):
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    # 【V3追加】クリックジャッキング対策
+    response.headers.setdefault("X-Frame-Options", "SAMEORIGIN")
+    # 【V3追加】HTML 画面の CSP（インライン CSS/JS を使用しているため 'unsafe-inline' を許可）
+    if response.mimetype == "text/html":
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'self'; img-src 'self' data:; "
+            "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+            "frame-ancestors 'self'")
     return response
 
 @app.errorhandler(413)
@@ -360,7 +369,11 @@ def save_excel_preserve_format(df, file_path, sheet_name="Status_Log"):
     # データ行のみ書き込み（ヘッダーに触れない）
     for row_idx, row_data in enumerate(df.values, start=2):
         for col_idx, value in enumerate(row_data, start=1):
-            ws.cell(row=row_idx, column=col_idx, value=value)
+            cell = ws.cell(row=row_idx, column=col_idx, value=value)
+            # 【V3追加】数式インジェクション対策：文字列を数式として保存させない
+            # （表示内容は変えず、セルの型だけを文字列に固定する）
+            if isinstance(value, str) and value.startswith("="):
+                cell.data_type = "s"
 
     # 列幅復元
     for col_letter, width in col_widths.items():
@@ -480,6 +493,10 @@ def save_temp_attach(files):
 def move_temp_attach(temp_dir, equipment_id):
     temp_dir_path = os.path.join(app.config['UPLOAD_TEMP_FOLDER'], temp_dir)
     target_dir = os.path.join(app.config['UPLOAD_FOLDER'], str(equipment_id))
+    # 【V3追加】保存先が attachments 配下に収まっていることを確認（任意フォルダ書込の防止）
+    upload_root = os.path.abspath(app.config['UPLOAD_FOLDER'])
+    if os.path.dirname(os.path.abspath(target_dir)) != upload_root:
+        raise ValueError("invalid equipment id")
     os.makedirs(target_dir, exist_ok=True)
     success_files = []
     if os.path.exists(temp_dir_path):
@@ -691,10 +708,24 @@ def index():
     session["form_data"] = form_data
     session["file_names"] = file_names
 
+    # 【v0.0.3】設備ごとの付帯情報を JS 用の辞書として渡す
+    #（datalist の option は value のみにし、ブラウザ標準の部分一致絞り込みを確実に効かせる）
+    eq_meta = {
+        eq: {
+            "name": eq_id_to_name.get(eq, ""),
+            "unfin": bool(eq_unfinished_map.get(eq)),
+            "status": eq_unfinished_status.get(eq, ""),
+            "detail": eq_start_detail.get(eq, ""),
+            "attach": eq_start_attach.get(eq, ""),
+        }
+        for eq in equipment_ids
+    }
+
     return render_template(
         "index.html",
         equipment_ids=equipment_ids,
         eq_id_to_name=eq_id_to_name,
+        eq_meta=eq_meta,
         status_options=STATUS_OPTIONS,
         eq_unfinished_map=eq_unfinished_map,
         eq_unfinished_status=eq_unfinished_status,
@@ -738,7 +769,8 @@ def confirm():
     if not is_authenticated():
         return redirect(url_for("login"))
     
-    equipment_id = str(request.form.get("equipment_id", "")).strip().replace("Q", "").upper()
+    # 【v0.0.3】部分入力による手入力を許可したため、正規化は「大文字化→Q除去」の順で行う
+    equipment_id = str(request.form.get("equipment_id", "")).strip().upper().replace("Q", "")
     status = request.form.get("status", "").strip()
     form_mode = request.form.get("form_mode", "new").strip()
     start_detail = request.form.get("start_detail", "").strip()  # 画面から入力された開始時状況
@@ -767,9 +799,32 @@ def confirm():
         flash("权限不足，无法结束状态")
         return redirect(url_for("index"))
 
-    _, eq_id_to_name = get_valid_equipment_ids()
+    # 【V3追加】設備番号は設備マスタに存在するもののみ受け付ける（任意パス書込の防止）
+    valid_ids, eq_id_to_name = get_valid_equipment_ids()
+    if equipment_id not in valid_ids:
+        flash("设备编号不存在，请确认后重新输入。")
+        return redirect(url_for("index"))
     equipment_name = eq_id_to_name.get(equipment_id, "")
+
+    # 【V3追加】状態は許可値のみ受け付ける（終了時のみ「変更なし」=空を許可）
+    allowed_status = STATUS_OPTIONS + ([""] if form_mode == "close" else [])
+    if status not in allowed_status:
+        flash("设备状态无效，请重新选择。")
+        return redirect(url_for("index"))
     
+    # 【v0.0.3】未完成状態がある設備への「開始状態登録」はサーバー側でも禁止する
+    #（画面のボタン無効化だけでは、Enter 送信や直接 POST で回避できるため）
+    # ロールによる例外は設けない。状態変更は「结束 / 变更状态」（= form_mode=close）から行う
+    unfin_exists, unfin_status_now, _, _ = check_unfinished(equipment_id)
+    if form_mode == "new" and unfin_exists:
+        flash("该设备已有未完成的状态，无法进行开始状态登记。请使用「结束 / 变更状态」。")
+        return redirect(url_for("index"))
+    # 【v0.0.3】未完成状態が無い設備への「終了 / 変更」はサーバー側でも禁止する
+    #（画面のボタン無効化だけでは、Enter 送信や直接 POST で回避できるため）
+    if form_mode == "close" and not unfin_exists:
+        flash("该设备没有未完成的状态，无法进行结束 / 变更状态。请使用「开始状态登记」。")
+        return redirect(url_for("index"))
+
     # ✅ 修正：開始モードのときは、画面からの入力値を優先する
     if form_mode == "new":
         has_unfinished = False
@@ -863,13 +918,19 @@ def save_confirm():
 
                 # 状態を変更して記録する場合（故障中→修正中）
                 if status != old_status and status != "":
-                    df.loc[idx, "结束时状况"] = f"{old_status}→{status}"
+                    # 【v0.0.3】「変更前→変更後」の下に、変更時の状況（结束时状况の入力内容）を記録する
+                    # 変更状態だけでは変更時の状況が確認できないため、1行目=状態遷移／2行目=変更時の状況 とする
+                    change_detail = f"{old_status}→{status}"
+                    end_detail_clean = (end_detail or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+                    if end_detail_clean:
+                        change_detail = change_detail + "\n" + end_detail_clean
+                    df.loc[idx, "结束时状况"] = change_detail
                     # ✅ 修正2：修正中開始時の添付ファイルを記録
                     new_row = {
                         "设备编号": equipment_id,
                         "设备状态": status,
                         "状态开始时间": current_time,
-                        "开始时状况": end_detail,
+                        "开始时状况": change_detail,
                         "开始时操作人": current_user,
                         "开始时附件": attach_str,  # 新規開始時添付を追加
                         "状态结束时间": "",
@@ -893,7 +954,7 @@ def save_confirm():
         flash(f"保存失败：{str(e)}")
         return redirect(url_for("index"))
 
-@app.route("/cancel_confirm", methods=["GET"])
+@app.route("/cancel_confirm", methods=["POST"])
 def cancel_confirm():
     if not is_authenticated():
         return redirect(url_for("login"))

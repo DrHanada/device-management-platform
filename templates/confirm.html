@@ -31,7 +31,8 @@
         }
         button.primary { background: #2f6ea5; color: #fff; }
         button.primary:hover { background: #255a86; }
-        a.ghost { background: #f0f4f8; color: #35506b; border: 1px solid #d4dfea; }
+        button.ghost-btn { background: #f0f4f8; color: #35506b; border: 1px solid #d4dfea; }
+        button.ghost-btn:hover { background: #e2ebf4; }
         .flash { background: #fdecea; color: #b3261e; border: 1px solid #f5c2bd;
                  border-radius: 7px; padding: 10px 14px; font-size: 13px; margin-bottom: 16px; }
     </style>
@@ -83,7 +84,10 @@
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <button type="submit" class="primary">确定保存</button>
             </form>
-            <a class="ghost" href="{{ url_for('cancel_confirm') }}">返回修改</a>
+            <form method="post" action="{{ url_for('cancel_confirm') }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+                <button type="submit" class="ghost-btn">返回修改</button>
+            </form>
         </div>
     </div>
 </div>

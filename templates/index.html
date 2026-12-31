@@ -131,22 +131,16 @@
 
             <div class="row">
                 <div class="field">
-                    <label for="equipmentId">设备编号</label>
-                    <select id="equipmentId" name="equipment_id" required>
-                        <option value="">-- 请选择 --</option>
+                    <label for="equipmentInput">设备编号</label>
+                    <input type="text" id="equipmentInput" name="equipment_id" list="eqSuggest"
+                           placeholder="输入设备编号的一部分进行筛选" autocomplete="off"
+                           required maxlength="50" value="{{ form_data.get('equipment_id') or '' }}">
+                    <datalist id="eqSuggest">
                         {% for eq in equipment_ids %}
-                        <option value="{{ eq }}"
-                                data-unfin="{{ '1' if eq_unfinished_map.get(eq) else '0' }}"
-                                data-status="{{ eq_unfinished_status.get(eq, '') }}"
-                                data-start-detail="{{ eq_start_detail.get(eq, '') }}"
-                                data-start-attach="{{ eq_start_attach.get(eq, '') }}"
-                                {% if form_data.get('equipment_id') == eq %}selected{% endif %}>
-                            {{ eq }}　{{ eq_id_to_name.get(eq, '') }}
-                            {% if eq_unfinished_map.get(eq) %}［未完成：{{ eq_unfinished_status.get(eq, '') }}］{% endif %}
-                        </option>
+                        <option value="{{ eq }}"></option>
                         {% endfor %}
-                    </select>
-                    <div class="hint">设备编号末位的 Q 会自动忽略。</div>
+                    </datalist>
+                    <div class="hint" id="eqNameHint">输入部分编号即可筛选候选（下拉列表）。候选之外的编号无法保存。</div>
                 </div>
 
                 <div class="field">
@@ -201,36 +195,45 @@
             </div>
 
             <div class="btn-row">
-                <button type="submit" class="primary" onclick="document.getElementById('formMode').value='new';">
+                <button type="submit" class="primary" id="startBtn"
+                        onclick="document.getElementById('formMode').value='new';">
                     开始状态登记
                 </button>
                 {% if can_close_status %}
-                <button type="submit" class="secondary" onclick="document.getElementById('formMode').value='close';">
+                <button type="submit" class="secondary" id="closeBtn"
+                        onclick="document.getElementById('formMode').value='close';">
                     结束 / 变更状态
                 </button>
                 {% endif %}
                 <a class="ghost" href="{{ url_for('unfinished_list') }}">查看未完成设备列表</a>
             </div>
+            <div class="hint" id="startHint"></div>
         </form>
     </div>
 </div>
 
 <script>
+// 設備ごとの付帯情報（サーバー側で生成。datalist の option は value のみ）
+var EQ_META = {{ eq_meta | tojson }};
+</script>
+<script>
 (function () {
-    var sel = document.getElementById('equipmentId');
+    var input = document.getElementById('equipmentInput');
+    var nameHint = document.getElementById('eqNameHint');
     var box = document.getElementById('unfinBox');
     var elStatus = document.getElementById('unfinStatus');
     var elDetail = document.getElementById('unfinDetail');
     var elAttach = document.getElementById('unfinAttach');
     var startDetail = document.getElementById('startDetail');
+    var DEFAULT_HINT = '输入部分编号即可筛选候选（下拉列表）。候选之外的编号无法保存。';
 
-    function renderAttach(text) {
+    function renderAttach(eqId, text) {
         elAttach.textContent = '';
         var names = (text || '').split('\n').filter(function (n) { return n.trim() !== ''; });
         if (!names.length) { elAttach.textContent = '-'; return; }
         names.forEach(function (name) {
             var a = document.createElement('a');
-            a.href = '/attachments/' + encodeURIComponent(sel.value) + '/' + encodeURIComponent(name);
+            a.href = '/attachments/' + encodeURIComponent(eqId) + '/' + encodeURIComponent(name);
             a.textContent = name;
             a.setAttribute('rel', 'noopener noreferrer');
             elAttach.appendChild(a);
@@ -238,31 +241,89 @@
         });
     }
 
+    // v0.0.3：入力値の表記ゆれ（小文字・前後空白・Q 付き）でも設備を特定できるよう正規化して照合
+    //（サーバー側の正規化 <strip→upper→Q除去> と同一の考え方）
+    function lookupMeta(raw) {
+        var v = (raw || '').trim();
+        if (!v) { return null; }
+        if (EQ_META[v]) { return { key: v, meta: EQ_META[v] }; }
+        var up = v.toUpperCase();
+        if (EQ_META[up]) { return { key: up, meta: EQ_META[up] }; }
+        var noQ = up.replace(/Q/g, '');
+        if (EQ_META[noQ]) { return { key: noQ, meta: EQ_META[noQ] }; }
+        return null;
+    }
+
     function refresh() {
-        var opt = sel.options[sel.selectedIndex];
-        if (!opt || !sel.value) { box.classList.remove('show'); return; }
-        var unfin = opt.getAttribute('data-unfin') === '1';
-        if (!unfin) { box.classList.remove('show'); return; }
+        var hit = lookupMeta(input.value);
+        var value = hit ? hit.key : input.value.trim();
+        var info = hit ? hit.meta : null;
+
+        if (!info) {
+            nameHint.textContent = DEFAULT_HINT;
+            box.classList.remove('show');
+            updateStartButton(null);
+            updateCloseButton(null);
+            return;
+        }
+        nameHint.textContent = value + (info.name ? '　' + info.name : '');
+        updateStartButton(info);
+        updateCloseButton(info);
+
+        if (!info.unfin) { box.classList.remove('show'); return; }
         box.classList.add('show');
-        elStatus.textContent = opt.getAttribute('data-status') || '-';
-        elDetail.textContent = opt.getAttribute('data-start-detail') || '-';
-        renderAttach(opt.getAttribute('data-start-attach'));
+        elStatus.textContent = info.status || '-';
+        elDetail.textContent = info.detail || '-';
+        renderAttach(value, info.attach);
         // 设备使用者且未完成状态为「发生异常」时，开始时状况需继承
         if (startDetail && startDetail.value.trim() === '') {
-            startDetail.value = opt.getAttribute('data-start-detail') || '';
+            startDetail.value = info.detail || '';
         }
     }
 
-    sel.addEventListener('change', refresh);
+    // v0.0.3：未完成状態がある設備では「开始状态登记」を無効化（重複登録の防止）
+    // ロールによる例外は設けない（状態変更は「结束 / 变更状态」から行う）
+    var startBtn = document.getElementById('startBtn');
+    var closeBtn = document.getElementById('closeBtn');
+    var startHint = document.getElementById('startHint');
+
+    // v0.0.3：未完成状態が無い設備では「结束 / 变更状态」を無効化（空振り登録の防止）
+    function updateCloseButton(info) {
+        if (!closeBtn) { return; }
+        var noUnfin = !(info && info.unfin);
+        closeBtn.disabled = noUnfin;
+        if (noUnfin) {
+            closeBtn.title = info
+                ? '该设备没有未完成的状态，请使用「开始状态登记」。'
+                : '请先选择设备编号。';
+        } else {
+            closeBtn.title = '';
+        }
+    }
+
+    function updateStartButton(info) {
+        if (!startBtn) { return; }
+        var blocked = !!(info && info.unfin);
+        startBtn.disabled = blocked;
+        if (blocked) {
+            startBtn.title = '该设备已有未完成的状态，请使用「结束 / 变更状态」。';
+            startHint.textContent = '※ 该设备已有未完成的状态（' + (info.status || '') +
+                                    '），无法进行开始状态登记。请使用「结束 / 变更状态」。';
+        } else {
+            startBtn.title = '';
+            startHint.textContent = '';
+        }
+    }
+
+    input.addEventListener('input', refresh);
+    input.addEventListener('change', refresh);
     refresh();
 
-    // URL 参数 ?eq_id=xxx による自動選択（未完成设备列表からの遷移）
+    // URL 参数 ?eq_id=xxx による自動入力（未完成设备列表からの遷移）
     var params = new URLSearchParams(window.location.search);
     var eqParam = params.get('eq_id');
     if (eqParam) {
-        for (var i = 0; i < sel.options.length; i++) {
-            if (sel.options[i].value === eqParam) { sel.selectedIndex = i; break; }
-        }
+        input.value = eqParam;
         refresh();
         document.getElementById('formMode').value = 'close';
     }

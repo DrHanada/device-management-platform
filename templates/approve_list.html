@@ -101,7 +101,7 @@
 
         <div class="filter">
             <label for="eqFilter">设备编号筛选</label>
-            <input type="text" id="eqFilter" list="eqSuggest" placeholder="输入设备编号（完全一致）" autocomplete="off">
+            <input type="text" id="eqFilter" list="eqSuggest" placeholder="输入设备编号（部分一致）" autocomplete="off">
             <datalist id="eqSuggest">
                 {% for eq in eq_id_to_name.keys() %}
                 <option value="{{ eq }}"></option>
@@ -178,7 +178,7 @@
         var shown = 0;
         rows.forEach(function (tr) {
             var eq = (tr.getAttribute('data-eq') || '').toUpperCase();
-            var hit = !q || eq === q;
+            var hit = !q || eq.indexOf(q) !== -1;   // v0.0.3：完全一致 → 部分一致
             tr.style.display = hit ? '' : 'none';
             if (hit) { shown++; }
         });
